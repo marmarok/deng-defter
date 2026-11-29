@@ -226,6 +226,7 @@ async function afterUnlock(fresh) {
   else if (imported) await saveKimlik();
   seenToday();
   showTasks(); download();
+  loadDurum().then((ch) => { if (ch && !openId) showTasks(); });
 }
 // one small record a day says the app was opened, so a reminder never goes to someone who was just here
 async function seenToday() {
@@ -334,11 +335,43 @@ const PRAISE = [
   ["Dengbêjê Deng! Keda te di dengê modelê de dijî.", "Deng'in dengbêji! Emeğin modelin sesinde yaşıyor."],
 ];
 const levelOf = (p) => { let i = 0; while (i + 1 < LEVELS.length && p >= LEVELS[i + 1][0]) i++; return i; };
+async function countMine(task) {
+  const pre = task + "|";
+  const keys = await tx("docs", "readonly", (s) => req(s.getAllKeys(IDBKeyRange.bound(pre, pre + "\uffff"))));
+  return keys.filter((kk) => !kk.slice(pre.length).startsWith("katki-")).length;
+}
+// 29.11 (Resul): "a test someone finished sinks to the bottom for everyone; nobody solves it again". The sheet script
+// answers ?q=durum with each task's progress per device (hashed); a task with "many" (blind listening: at least 5
+// listeners are preregistered) stays open to all. Someone else's unfinished start holds the task for 48 h.
+let durum = null;
+async function loadDurum() {
+  if (!index || !index.endpoint || !navigator.onLine) return false;
+  try {
+    const r = await fetch(index.endpoint + "?q=durum", { cache: "no-store" });
+    const j = await r.json();
+    if (j && j.t) { const changed = JSON.stringify(j.t) !== JSON.stringify(durum && durum.t); durum = j; await kvSet("durum", j); return changed; }
+  } catch (e) {}
+  return false;
+}
+async function takenBy(t, tot, me) {
+  if (t.many || t.guide || !tot || !durum || !durum.t) return null;
+  const mine = new Set([await h16(uid), ...((me && me.dev) || [])]);
+  let st = null;
+  for (const x of durum.t[t.id] || []) {
+    if (mine.has(x.h)) continue;
+    if (x.n >= tot) return "done";
+    if (x.n > 0 && Date.now() - Date.parse(x.at) < 48 * 3600e3) st = "busy";
+  }
+  return st;
+}
 async function score(me) {
   let pts = 0; const done = new Set(), prog = {};
   for (const t of index.tasks) {
     if (t.guide) continue;
-    const kd = await docGet(t.id, `katki-${t.id}/${uid}`), n = (kd && kd.n) || 0, tot = (kd && kd.total) || 0;
+    const kd = await docGet(t.id, `katki-${t.id}/${uid}`);
+    let n = (kd && kd.n) || 0, tot = (kd && kd.total) || 0;
+    // 29.11: lesson pages (ders-*) write no katki doc, so they never showed as finished: count the device's own item docs
+    if (!tot && t.items) { tot = t.items; n = Math.min(tot, await countMine(t.id)); }
     prog[t.id] = { n, tot }; pts += n * (W[t.id] || 1); if (tot && n >= tot) done.add(t.id);
   }
   // old tests count from the published record (they are no longer in the app)
@@ -459,23 +492,35 @@ async function showTasks(justFinished) {
     box.append(c);
   }
   // 20.11 (Resul): most important first; 21.11: finished tests sink to the bottom, faded, old tests under one button
-  const rows = [];
+  const rows = [], admin = !!(me && me.pid === "p1");
+  if (!durum) durum = await kvGet("durum");
   for (const [i, t] of index.tasks.entries()) {
-    if (t.lock && !(await kvGet("lock-" + t.lock))) continue; // 29.11: someone else's test: not shown at all
+    if (t.lock && !(await kvGet("lock-" + t.lock))) continue; // a locked test: only on a device that has its key
     const { n = 0, tot = 0 } = sc.prog[t.id] || {};
-    rows.push({ t, i, n, tot, done: !t.guide && tot > 0 && n >= tot, lv: Number(t.imp) || 1 });
+    const done = !t.guide && tot > 0 && n >= tot;
+    const taken = !done && !n ? await takenBy(t, tot || t.items || 0, me) : null;
+    rows.push({ t, i, n, tot, done, taken, admin, lv: Number(t.imp) || 1 });
   }
-  const open = rows.filter((r) => !r.done).sort((a, b) => (b.lv - a.lv) || (a.i - b.i)), fin = rows.filter((r) => r.done);
+  const open = rows.filter((r) => !r.done && !r.taken).sort((a, b) => (b.lv - a.lv) || (a.i - b.i)), fin = rows.filter((r) => r.done || r.taken);
   // a warm note: right after a finished task, otherwise on about one opening in three
   const finished = justFinished && rows.some((r) => r.t.id === justFinished && r.done);
   if (finished || Math.random() < 0.35) box.append(feedbackCard(finished));
   for (const r of open) box.append(taskCard(r));
   box.append(boardCard(me, sc));
-  if (fin.length) { box.append(el("p", "sep", "Yên qediyayî · Bitirdiklerin")); for (const r of fin) box.append(taskCard(r)); }
+  if (fin.length) { box.append(el("p", "sep", "Yên qediyayî · Bitenler")); for (const r of fin) box.append(taskCard(r)); }
   const oc = oldCard(me); if (oc) box.append(oc);
   refreshSync();
 }
-function taskCard({ t, n, tot, done, lv }) {
+function taskCard({ t, n, tot, done, lv, taken, admin }) {
+  if (taken) {
+    const c = el("div", "card imp" + lv + " done");
+    const chip = el("span", "chip imp" + lv);
+    chip.append(el("i", "dot"), document.createTextNode(taken === "done" ? "✓ Yekî din qedand · Başka biri bitirdi" : "⏳ Yekî din li ser dixebite · Başka biri çözüyor"));
+    c.append(chip, el("h2", null, t.ku), el("p", "tr", t.tr));
+    c.append(el("p", "tr", taken === "done" ? "Spas! Ev kar êdî ne hewce ye. · Teşekkürler, bu iş artık gerekmiyor." : "Heke di 2 rojan de neqede, ji nû ve vedibe. · 2 gün içinde bitmezse yeniden açılır."));
+    if (admin) { const row = el("div", "row"), go = el("button", null, "Kontrol bike · Kontrol et"); go.onclick = () => openTask(t); row.append(go); c.append(row); }
+    return c;
+  }
   const c = el("div", "card imp" + lv + (done ? " done" : ""));
   const chip = el("span", "chip imp" + lv); chip.append(el("i", "dot"), document.createTextNode(done ? "✓ Qediya · Bitti" : IMP[lv]));
   c.append(chip, el("h2", null, t.ku), el("p", "tr", t.tr));
@@ -535,7 +580,7 @@ async function openTask(t) {
   const m = /^\s*<!doctype[^>]*>/i.exec(html);
   $("ifr").srcdoc = m ? m[0] + boot + html.slice(m[0].length) : boot + html;
 }
-$("back").onclick = () => { const was = openId; closeSubs(); openId = null; $("frame").hidden = true; $("ifr").srcdoc = ""; if (window.__dlxReloadOnBack) { location.reload(); return; } showTasks(was); };
+$("back").onclick = () => { const was = openId; closeSubs(); openId = null; $("frame").hidden = true; $("ifr").srcdoc = ""; if (window.__dlxReloadOnBack) { location.reload(); return; } showTasks(was); loadDurum().then((ch) => { if (ch && !openId) showTasks(); }); };
 
 // ---------- the db the task page sees ----------
 const SHIM = `(function(){var n=0,pend={},subs={};
