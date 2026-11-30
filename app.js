@@ -353,12 +353,33 @@ async function loadDurum() {
   } catch (e) {}
   return false;
 }
+// 30.11 (Resul): "I want to be able to finish any test and close it for everyone". The project owner's phone sends a
+// small record under the made-up id "kapat:<task>" (close) or "ac:<task>" (open again); the newer of the two wins.
+// The sheet script needs no change: it already lists every id's progress per task, hashed.
+async function closedState(t) {
+  if (!durum || !durum.t) return false;
+  const hk = await h16("kapat:" + t.id), ha = await h16("ac:" + t.id);
+  let k = null, a = null;
+  for (const x of durum.t[t.id] || []) { if (x.h === hk) k = x; else if (x.h === ha) a = x; }
+  return !!k && (!a || k.at > a.at);
+}
+async function adminMark(t, close) {
+  const at = new Date().toISOString(), id = (close ? "kapat:" : "ac:") + t.id;
+  const rec = { id: id + "-" + Date.now().toString(36), uid: id, name, task: t.id, path: (close ? "kapat/" : "ac/") + t.id, op: "set", data: { n: 1, by: "p1", at }, at, sent: 0 };
+  await tx("out", "readwrite", (s) => { s.put(rec); });
+  // the app shows it at once; the sheet's answer (cached up to a minute) catches up on the next opening
+  const list = (durum && durum.t && durum.t[t.id]) || [];
+  list.push({ h: await h16(id), n: 1, at });
+  if (durum && durum.t) durum.t[t.id] = list;
+  await sync(); showTasks();
+}
 async function takenBy(t, tot, me) {
   if (t.many || t.guide || !tot || !durum || !durum.t) return null;
   const mine = new Set([await h16(uid), ...((me && me.dev) || [])]);
+  const hk = await h16("kapat:" + t.id), ha = await h16("ac:" + t.id);
   let st = null;
   for (const x of durum.t[t.id] || []) {
-    if (mine.has(x.h)) continue;
+    if (mine.has(x.h) || x.h === hk || x.h === ha) continue;
     if (x.n >= tot) return "done";
     if (x.n > 0 && Date.now() - Date.parse(x.at) < 48 * 3600e3) st = "busy";
   }
@@ -497,8 +518,12 @@ async function showTasks(justFinished) {
   for (const [i, t] of index.tasks.entries()) {
     if (t.lock && !(await kvGet("lock-" + t.lock))) continue; // a locked test: only on a device that has its key
     const { n = 0, tot = 0 } = sc.prog[t.id] || {};
+    // 30.11 (Resul): "open the very critical work only to people with a good trust score" (index.trust: hashed
+    // device ids that passed the attention checks; ekip/deng-defter/guven.py). The owner's devices always see it.
+    if (t.trust && !admin && !(index.trust || []).includes(await h16(uid))) continue;
     const done = !t.guide && tot > 0 && n >= tot;
-    const taken = !done && !n ? await takenBy(t, tot || t.items || 0, me) : null;
+    const closed = !t.guide && (await closedState(t));
+    const taken = closed ? "closed" : !done && !n ? await takenBy(t, tot || t.items || 0, me) : null;
     rows.push({ t, i, n, tot, done, taken, admin, lv: Number(t.imp) || 1 });
   }
   const open = rows.filter((r) => !r.done && !r.taken).sort((a, b) => (b.lv - a.lv) || (a.i - b.i)), fin = rows.filter((r) => r.done || r.taken);
@@ -515,10 +540,14 @@ function taskCard({ t, n, tot, done, lv, taken, admin }) {
   if (taken) {
     const c = el("div", "card imp" + lv + " done");
     const chip = el("span", "chip imp" + lv);
-    chip.append(el("i", "dot"), document.createTextNode(taken === "done" ? "✓ Yekî din qedand · Başka biri bitirdi" : "⏳ Yekî din li ser dixebite · Başka biri çözüyor"));
+    chip.append(el("i", "dot"), document.createTextNode(taken === "closed" ? "🔒 Hate girtin · Kapatıldı" : taken === "done" ? "✓ Yekî din qedand · Başka biri bitirdi" : "⏳ Yekî din li ser dixebite · Başka biri çözüyor"));
     c.append(chip, el("h2", null, t.ku), el("p", "tr", t.tr));
-    c.append(el("p", "tr", taken === "done" ? "Spas! Ev kar êdî ne hewce ye. · Teşekkürler, bu iş artık gerekmiyor." : "Heke di 2 rojan de neqede, ji nû ve vedibe. · 2 gün içinde bitmezse yeniden açılır."));
-    if (admin) { const row = el("div", "row"), go = el("button", null, "Kontrol bike · Kontrol et"); go.onclick = () => openTask(t); row.append(go); c.append(row); }
+    c.append(el("p", "tr", taken === "closed" ? "Spas! Ev kar hate girtin, êdî ne hewce ye. · Teşekkürler, bu iş kapatıldı, artık gerekmiyor." : taken === "done" ? "Spas! Ev kar êdî ne hewce ye. · Teşekkürler, bu iş artık gerekmiyor." : "Heke di 2 rojan de neqede, ji nû ve vedibe. · 2 gün içinde bitmezse yeniden açılır."));
+    if (admin) {
+      const row = el("div", "row"), go = el("button", null, "Kontrol bike · Kontrol et"); go.onclick = () => openTask(t); row.append(go);
+      if (taken === "closed") { const re = el("button", null, "Ji nû ve veke · Yeniden aç"); re.onclick = () => adminMark(t, false); row.append(re); }
+      c.append(row);
+    }
     return c;
   }
   const c = el("div", "card imp" + lv + (done ? " done" : ""));
@@ -533,7 +562,15 @@ function taskCard({ t, n, tot, done, lv, taken, admin }) {
   c.append(meta);
   const row = el("div", "row");
   const go = el("button", done ? null : "primary", t.guide ? "Bixwîne · Oku" : done ? "Dîsa veke · Yeniden aç" : n ? "Bidomîne · Devam et" : "Dest pê bike · Başla");
-  go.onclick = () => openTask(t); row.append(go); c.append(row);
+  go.onclick = () => openTask(t); row.append(go);
+  // 30.11: the project owner closes any task for everyone (asks once, can be opened again from "Bitenler")
+  if (admin && !t.guide) {
+    const cl = el("button", null, "Ji bo herkesî bigire · Herkese kapat");
+    cl.onclick = () => { if (confirm("Bu iş herkes için kapansın mı? Bitenler bölümünden yeniden açabilirsin.")) adminMark(t, true); };
+    row.append(cl);
+  }
+  if (t.trust) meta.append(el("span", null, "🛡 tenê yên pêbawer · yalnız güvenilenler"));
+  c.append(row);
   return c;
 }
 
