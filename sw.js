@@ -1,5 +1,5 @@
 // Shell: cache per version. Task data: kept until a newer version replaces it. index.bin: network first.
-const V = "e2bca36bce-26c7cc69";
+const V = "06c47fb06d-26c7cc69";
 const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "salt.json", "icon-180.png", "icon-192.png", "icon-512.png"];
 // 21.11: "reload" skips the browser's HTTP cache (GitHub Pages keeps files 10 minutes), so a new version never stores old files
 self.addEventListener("install", (e) => { e.waitUntil(caches.open("shell-" + V).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
