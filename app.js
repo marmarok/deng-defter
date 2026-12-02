@@ -613,11 +613,58 @@ async function openTask(t) {
   }
   catch (e) { html = t.team ? "<p style='font:16px system-ui;padding:16px'>🔒 Ev kar tenê bi girêdana nû ya koma WhatsAppê vedibe: girêdanê ji komê veke. · Bu iş yalnız WhatsApp grubundaki yeni bağlantıyla açılır: bağlantıyı gruptan aç.</p>" : "<p style='font:16px system-ui;padding:16px'>Kar nehat vekirin. Dema înternet hebe dîsa biceribîne. · İş açılamadı; internet varken yeniden dene.</p>"; }
   openId = t.id; closeSubs();
-  const boot = `<script>window.DLX_TASK=${JSON.stringify(t.id)};${SHIM}<\/script>`;
+  const boot = `<script>window.DLX_TASK=${JSON.stringify(t.id)};${SHIM}<\/script><script>${LISTEN}<\/script>`;
   const m = /^\s*<!doctype[^>]*>/i.exec(html);
   $("ifr").srcdoc = m ? m[0] + boot + html.slice(m[0].length) : boot + html;
 }
 $("back").onclick = () => { const was = openId; closeSubs(); openId = null; $("frame").hidden = true; $("ifr").srcdoc = ""; if (window.__dlxReloadOnBack) { location.reload(); return; } showTasks(was); loadDurum().then((ch) => { if (ch && !openId) showTasks(); }); };
+
+// ---------- listening helper (ISTEK 31–35, 02.12): injected into every task page; acts only on "ol#l > li" listening lists ----------
+// 31: pause() on a never-loaded <audio> (networkState EMPTY) starts its resource selection; the pages pause all 125 data: clips on every
+// answer and every play, which loads ~13 MB at once and freezes the phone. Pausing an already paused element now does nothing.
+const LISTEN = String.raw`(function(){var P=HTMLMediaElement.prototype.pause;HTMLMediaElement.prototype.pause=function(){if(this.paused)return;return P.call(this);};
+var K="dlx-loop",LOOPS=[1,2,3,5],last=null,bar=null,ready=false;
+function loops(){var v=+localStorage.getItem(K);return LOOPS.indexOf(v)>=0?v:3;}
+function items(){return Array.prototype.slice.call(document.querySelectorAll("ol#l > li"));}
+function answered(li){return !!li.querySelector(".b button[aria-pressed=true]");}
+function num(li){var b=li.querySelector(".b button[data-q]");return b?b.dataset.q:String(items().indexOf(li)+1);}
+function playLi(li,scroll){if(!li)return;var a=li.querySelector("audio");if(a){a._t=1;if(a.paused){a.currentTime=0;a.play().catch(function(){});}}
+ document.querySelectorAll("audio").forEach(function(x){if(x!==a&&!x.paused)x.pause();});
+ if(scroll!==false)li.scrollIntoView({block:"center",behavior:"smooth"});}
+function el(t,c,x){var e=document.createElement(t);if(c)e.style.cssText=c;if(x)e.textContent=x;return e;}
+var BTN="font:inherit;font-size:.85rem;padding:4px 10px;border-radius:999px;border:1px solid var(--line,#ccc);background:var(--panel,#fff);color:var(--fg,#222);cursor:pointer";
+function paintBar(){if(!bar)return;var L=items(),maxA=-1;L.forEach(function(li,i){if(answered(li))maxA=i;});
+ var sk=L.filter(function(li,i){return i<maxA&&!answered(li);});
+ var box=bar.querySelector("[data-sk]");box.textContent="";
+ if(sk.length){box.append(el("span","color:var(--muted,#666);font-size:.85rem","Mayî · Atlanan ("+sk.length+"):"));
+  sk.slice(0,40).forEach(function(li){var b=el("button",BTN+";padding:2px 8px;margin:0 2px","#"+num(li));b.type="button";b.onclick=function(){playLi(li);};box.append(b);});
+  if(sk.length>40)box.append(el("span","","…"));}
+ var u=bar.querySelector("[data-undo]");u.hidden=!(last&&canUndo());}
+function canUndo(){try{return typeof ans==="object"&&typeof paint==="function"&&typeof TASK==="string";}catch(e){return false;}}
+function undo(){if(!last||!canUndo())return;var q=last.q,li=last.li;last=null;try{delete ans[q];paint();}catch(e){}
+ try{window.claude&&claude.use("db").then(function(db){if(db)db.doc(TASK+"/q"+q).delete().catch(function(){});});}catch(e){}
+ playLi(li);paintBar();}
+function setup(){var L=items();if(!L.length||!L[0].querySelector("audio"))return;
+ var st=document.createElement("style");st.textContent=".b button{min-height:58px;font-size:1.05rem}";document.head.append(st);
+ bar=el("div","display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px");
+ var u=el("button",BTN,"↶ Paşve · Geri al");u.type="button";u.dataset.undo=1;u.hidden=true;u.onclick=undo;
+ var lp=el("button",BTN);lp.type="button";var sl=function(){lp.textContent="🔁 "+loops()+"×";lp.title="Çend caran dubare bibe · Kaç kez tekrar";};sl();
+ lp.onclick=function(){var v=LOOPS[(LOOPS.indexOf(loops())+1)%LOOPS.length];localStorage.setItem(K,v);sl();};
+ var sk=el("div","display:flex;flex-wrap:wrap;gap:4px;align-items:center;flex-basis:100%");sk.dataset.sk=1;
+ bar.append(u,lp,sk);var top=document.querySelector(".top");(top||L[0].parentNode).insertAdjacentElement(top?"beforeend":"beforebegin",bar);
+ // 32: answering starts the next clip at once (if the page did not), stops the others, scrolls; saving runs in the background
+ document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(".b button");if(!b)return;var li=b.closest("li");if(!li||!li.parentNode||li.parentNode.id!=="l")return;
+  last={q:b.dataset.q,li:li};var nx=li.nextElementSibling;
+  setTimeout(function(){if(nx){var a=nx.querySelector("audio");if(a&&a.paused)playLi(nx);else playLi(nx,true);}paintBar();},0);});
+ // 33: a clip replays from the start until it has played loops() times
+ document.addEventListener("ended",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement))return;a._t=a._t||1;if(a._t<loops()){a._t++;a.currentTime=0;a.play().catch(function(){});}},true);
+ document.addEventListener("play",function(e){var a=e.target;if(a instanceof HTMLMediaElement&&a.currentTime<0.2&&!a._loop)a._t=a._t||1;},true);
+ new MutationObserver(function(){if(ready)paintBar();}).observe(document.getElementById("l"),{subtree:true,attributes:true,attributeFilter:["aria-pressed"]});
+ // 35: reopening returns to the first clip after the last answered one (answers arrive from the db shortly after load)
+ var t0=Date.now(),seen=-1,stable=0;(function wait(){var n=document.querySelectorAll(".b button[aria-pressed=true]").length;stable=n===seen?stable+1:0;seen=n;
+  if(stable<3&&Date.now()-t0<6000)return setTimeout(wait,300);ready=true;paintBar();
+  var L2=items(),maxA=-1;L2.forEach(function(li,i){if(answered(li))maxA=i;});var to=L2[maxA+1];if(maxA>=0&&to)to.scrollIntoView({block:"center"});})();}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",setup);else setup();})();`;
 
 // ---------- the db the task page sees ----------
 const SHIM = `(function(){var n=0,pend={},subs={};
