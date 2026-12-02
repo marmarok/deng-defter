@@ -95,6 +95,18 @@ textarea{width:100%;min-height:90px;border-radius:8px;border:1px solid var(--lin
 .oldbox>button{align-self:flex-start}
 .old{list-style:none;margin:0;padding:0 4px;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
 .old[hidden]{display:none!important}
+#topbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;padding:calc(6px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 6px max(16px,env(safe-area-inset-left,0px));background:var(--bg);border-bottom:1px solid var(--line)}
+#topbar b{font:600 1.05rem var(--display);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#avatar{width:42px;height:42px;min-width:42px;border-radius:50%;font-size:22px;display:grid;place-items:center;border:3px solid var(--accent);background:var(--card) center/cover;padding:0}
+#syncdot{font-size:.8rem;border:1px solid var(--line);border-radius:999px;padding:3px 9px;background:var(--card)}
+#tabbar{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);z-index:5;transition:transform .2s}
+#tabbar.off{transform:translateY(110%)}
+#tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;border:0;background:none;border-radius:0;padding:6px 1px 8px;font-size:.66rem;line-height:1.2;min-width:0;color:var(--muted)}
+#tabbar button span{display:block;font-size:1.25rem}
+#tabbar button[aria-selected=true]{color:var(--accent);font-weight:700}
+#tasks{padding-bottom:84px}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:7;background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:12px 14px;max-width:688px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){#tabbar{transition:none}}
 </style>
 </head>
 <body>
@@ -145,7 +157,7 @@ textarea{width:100%;min-height:90px;border-radius:8px;border:1px solid var(--lin
   </section>
 </div>
 
-<div class="bar" id="bar" hidden>
+<div class="bar" id="bar" hidden style="display:none">
   <div class="in">
     <span class="st" id="sync"></span>
     <span class="row">
@@ -156,7 +168,7 @@ textarea{width:100%;min-height:90px;border-radius:8px;border:1px solid var(--lin
 </div>
 
 <div id="frame" hidden>
-  <header><button id="back" type="button">← Paş · Geri</button><b id="ftitle"></b><span class="st" id="fst"></span></header>
+  <header><button id="back" type="button">← Paş · Geri</button><b id="ftitle"></b><span class="st" id="fst"></span><button id="fGorus" type="button" aria-label="Nêrîn li ser vî karî · Bu iş hakkında görüş">💬</button></header>
   <iframe id="ifr" title="Kar · İş"></iframe>
 </div>
 

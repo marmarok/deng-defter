@@ -1,5 +1,5 @@
 // Shell: cache per version. Task data: kept until a newer version replaces it. index.bin: network first.
-const V = "fac85b8f6c-244a8f53";
+const V = "55133cbc21-9e427229";
 const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "salt.json", "icon-180.png", "icon-192.png", "icon-512.png"];
 // 21.11: "reload" skips the browser's HTTP cache (GitHub Pages keeps files 10 minutes), so a new version never stores old files
 self.addEventListener("install", (e) => { e.waitUntil(caches.open("shell-" + V).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
@@ -20,8 +20,8 @@ self.addEventListener("fetch", (e) => {
   }
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request).catch(() => (e.request.mode === "navigate" ? caches.match("index.html") : Response.error()))));
 });
-// 21.11: gentle reminders. The Mac sends an empty push (no payload to encrypt) at most every four days, by day; the
-// words are chosen here. Silent, one at a time (the same tag replaces an older one), a tap opens the app.
+// 21.11 gentle reminders; 02.12 (ISTEK 16): the Mac sends an encrypted payload {k:"nu"|"kem", t, n, id} when there is a
+// reason; an empty push (encryption failed) falls back to the general words. Silent, one at a time, a tap opens the task.
 const MSG = [
   ["Karekî biçûk li benda te ye.", "Seni bekleyen küçük bir iş var."],
   ["Çend deqe guhdarî modela me fêrî kurmancî dike.", "Birkaç dakikalık dinleme modelimize Kurmancî öğretiyor."],
@@ -31,13 +31,18 @@ const MSG = [
 self.addEventListener("push", (e) => {
   let d = null; try { d = e.data ? e.data.json() : null; } catch (x) { d = null; }
   const m = MSG[Math.floor(Date.now() / 86400000) % MSG.length];
-  e.waitUntil(self.registration.showNotification((d && d.title) || "Deng Defter",
-    { body: (d && d.body) || m[0] + "\n" + m[1], icon: "icon-192.png", badge: "icon-192.png", tag: "deng-defter", silent: true, data: { url: "./" } }));
+  let body = m[0] + "\n" + m[1], url = "./";
+  if (d && d.k === "nu" && d.t) body = `Testek nû hat: ${d.t}\nYeni test geldi: ${d.t}`;
+  else if (d && d.k === "kem" && d.t) body = `Hema hema qediya: ${d.t}, ${d.n} mane\nNeredeyse bitti: ${d.t}, ${d.n} kaldı`;
+  if (d && d.id) url = "./#t=" + encodeURIComponent(d.id);
+  e.waitUntil(self.registration.showNotification("Deng Defter",
+    { body, icon: "icon-192.png", badge: "icon-192.png", tag: "deng-defter", silent: true, data: { url } }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((ws) => {
-    for (const w of ws) if ("focus" in w) return w.focus();
-    return self.clients.openWindow("./");
+    const url = (e.notification.data && e.notification.data.url) || "./";
+    for (const w of ws) if ("focus" in w) { if (url !== "./" && "navigate" in w) w.navigate(url).catch(() => {}); return w.focus(); }
+    return self.clients.openWindow(url);
   }));
 });
