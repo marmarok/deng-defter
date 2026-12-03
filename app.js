@@ -224,7 +224,7 @@ async function afterUnlock(fresh) {
   if (iosTab() && (await pushAskDue())) { showPushAsk(() => afterUnlock(true)); return; }
   if (!(await kvGet("ziman"))) { showOnboard(() => afterUnlock(true)); return; }
   if (await pushAskDue()) { showPushAsk(() => afterUnlock(true)); return; }
-  await applyZiman(); askNivisKey();
+  await applyZiman(); askNivisKey(); askAdminKey();
   if (!name) { showWho(); return; }
   sign = (await kvGet("sign")) || "";
   const me = await findMe();
@@ -436,6 +436,14 @@ async function askNivisKey() {
   try {
     const j = await (await fetch(`${index.endpoint}?q=ziman&u=${encodeURIComponent(uid)}&n=${ziman.n}&x=${ziman.x}`, { cache: "no-store", signal: AbortSignal.timeout(15000) })).json();
     if (j && j.k) await kvSet("niviskey", await derive(j.k));
+  } catch (e) {}
+}
+// 03.12: an admin device (its hash in index.admin) gets the admin key from the server, no link needed; a wrong key from an old link is replaced
+async function askAdminKey() {
+  if (!index || !index.endpoint || !navigator.onLine || !(index.admin || []).includes(await h16(uid))) return;
+  try {
+    const j = await (await fetch(`${index.endpoint}?q=yonetimkey&u=${encodeURIComponent(uid)}`, { cache: "no-store", signal: AbortSignal.timeout(15000) })).json();
+    if (j && j.k && j.k !== (await kvGet("adminkey"))) await kvSet("adminkey", j.k);
   } catch (e) {}
 }
 // "Na" to either question: listening only. Writing tasks leave the list, so cards, download and search never see them.
@@ -862,9 +870,23 @@ function taskCardRaw({ t, n, tot, done, lv, taken, admin }) {
   if (n) meta.append(el("span", "pill" + (done ? " ok" : ""), `${n}${tot ? " / " + tot : ""}`));
   if (!t.guide && !done && tot) meta.append(el("span", null, `+${(tot - n) * (W[t.id] || 1)} xal`));
   c.append(meta);
+  // 03.12 (ISTEK 10): a started task shows how far along it is
+  if (n && tot && !done && !t.guide) { const bar = el("div", "prog"), i = el("i"); i.style.width = Math.max(3, Math.min(100, 100 * n / tot)) + "%"; bar.append(i); c.append(bar); }
   const row = el("div", "row");
-  const go = el("button", done ? null : "primary", t.guide ? "Bixwîne · Oku" : done ? "Dîsa veke · Yeniden aç" : n ? "Bidomîne · Devam et" : "Dest pê bike · Başla");
+  const go = el("button", done ? null : "primary", t.guide ? "Bixwîne · Oku" : done ? "Dîsa veke · Yeniden aç" : n ? `Bidomîne · Devam et${tot ? ` · %${Math.min(99, Math.floor(100 * n / tot))}` : ""}` : "Dest pê bike · Başla");
   go.onclick = () => openTask(t); row.append(go);
+  // 03.12 (ISTEK 9): the visible twin of the swipe gestures
+  if (!done && !t.guide) {
+    const more = el("button", "small", "⋯"); more.type = "button"; more.setAttribute("aria-label", "Zêdetir · Diğer");
+    more.onclick = (e) => {
+      e.stopPropagation(); const old = c.querySelector(".moremenu"); if (old) { old.remove(); return; }
+      const m = el("div", "row moremenu");
+      const a1 = el("button", "small", "⭐ Ji bo paşê · Sonraya ayır"); a1.type = "button"; a1.onclick = () => swipeCard(t.id, 1);
+      const a2 = el("button", "small", "🙈 Niha na · Şimdi değil"); a2.type = "button"; a2.onclick = () => swipeCard(t.id, -1);
+      m.append(a1, a2); c.append(m);
+    };
+    row.append(more);
+  }
   // 30.11: the project owner closes any task for everyone (asks once, can be opened again from "Bitenler")
   if (admin && !t.guide) {
     const cl = el("button", null, "Ji bo herkesî bigire · Herkese kapat");
