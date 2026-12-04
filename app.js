@@ -945,7 +945,7 @@ async function openTask(t) {
   const hr = await hold(t, (t._n || 0) > 0);
   if (hr && hr.ok === false) { alert(WHY[hr.why] || WHY.dolu); return; }
   clearInterval(holdTimer); if (t.cap && v2()) holdTimer = setInterval(() => hold(t, true), 10 * 60e3);
-  $("ftitle").textContent = t.ku; $("fst").textContent = ""; $("frame").hidden = false; if ($("tabbar")) $("tabbar").hidden = true;
+  { const hd = document.querySelector("#frame header"); if (hd) hd.hidden = false; hdrY = 0; } $("ftitle").textContent = t.ku; $("fst").textContent = ""; $("frame").hidden = false; if ($("tabbar")) $("tabbar").hidden = true;
   if (t.guide) kvSet("read-" + t.id, 1);
   let html;
   try {
@@ -968,6 +968,16 @@ $("fGorus").onclick = () => openGorus(openId);
 $("back").onclick = () => { const was = openId; clearInterval(holdTimer); if (was) release(was); closeSubs(); openId = null; $("frame").hidden = true; $("ifr").srcdoc = ""; if (window.__dlxReloadOnBack) { location.reload(); return; } showTasks(was); if (was) finishCheck(was); loadDurum().then((ch) => { if (ch && !openId) showTasks(); }); };
 
 // ---------- ISTEK 22–23: admin screen (only on a device in index.admin that holds the admin key; the server checks both again) ----------
+// 05.12 (Resul: the bars at the top take too much of the screen): on a reading page (guide) the top bar hides while
+// reading down and comes back when scrolling up or near the top
+let hdrY = 0;
+function headerOnScroll(task, y) {
+  const hd = document.querySelector("#frame header"); if (!hd) return;
+  const t = index && index.tasks.find((x) => x.id === task);
+  if (!t || !t.guide) { hd.hidden = false; return; }
+  if (y < 80 || y < hdrY - 40) hd.hidden = false; else if (y > hdrY + 40) hd.hidden = true;
+  if (Math.abs(y - hdrY) > 40 || y < 80) hdrY = y;
+}
 async function askTeamLink(t) {
   const v = prompt("Ev beş tenê ji bo koma WhatsAppê ye. Girêdana ji komê kopî bike û li vir bi cih bike.\nBu bölüm WhatsApp grubu için. Gruptaki bağlantıyı kopyalayıp buraya yapıştır.");
   if (!v) return;
@@ -1249,7 +1259,7 @@ window.addEventListener("message", async (e) => {
     else if (m.op === "unsub") { delete subs[m.sid]; return; }
     else if (m.op === "profiles") out = { ps: Object.fromEntries((m.ids || []).filter((x) => x === uid).map((x) => [x, { name }])) };
     else if (m.op === "diag") return;
-    else if (m.op === "pos") { kvSet("pos-" + task, { y: m.y, h: m.h, at: Date.now() }); return; }
+    else if (m.op === "pos") { kvSet("pos-" + task, { y: m.y, h: m.h, at: Date.now() }); headerOnScroll(task, m.y); return; }
     reply({ ok: true, out });
   } catch (err) { reply({ ok: false, err: String((err && err.message) || err) }); }
 });

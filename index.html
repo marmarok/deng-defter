@@ -49,6 +49,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 #frame header{display:flex;gap:10px;align-items:center;padding:calc(8px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line)}
 #frame header b{font:600 1rem var(--display);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 #frame header .st{font-size:.8rem;color:var(--muted)}
+#frame:has(header[hidden]){padding-top:env(safe-area-inset-top,0px)}
 #frame iframe{flex:1;width:100%;border:0;background:var(--bg)}
 .hint{border-left:3px solid var(--accent);padding-left:12px}
 /* 20.11: importance colours as on the hub (Karên Dilxwazan), finished work sinks, a friendly note asks for feedback */
