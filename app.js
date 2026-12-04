@@ -222,7 +222,7 @@ async function afterUnlock(fresh) {
   // 02.12 (ISTEK 12–13): two language questions before anything else, also for old users (asked once)
   // 02.12 (ISTEK 17): on iPhone, adding to the home screen comes before the questions (the home-screen app starts empty)
   if (iosTab() && (await pushAskDue())) { showPushAsk(() => afterUnlock(true)); return; }
-  if (!(await kvGet("ziman"))) { showOnboard(() => afterUnlock(true)); return; }
+  { const z = await kvGet("ziman"); if (!z || !z.f) { showOnboard(() => afterUnlock(true), z); return; } }
   if (await pushAskDue()) { showPushAsk(() => afterUnlock(true)); return; }
   await applyZiman(); askNivisKey(); askAdminKey();
   if (!name) { showWho(); return; }
@@ -368,22 +368,38 @@ async function loadDurum() {
 // ---------- 02.12 (ISTEK-01ARALIK 12–14, 24–27; PLAN c): language answers, places, per-person order ----------
 let ziman = null, nivisOK = false, holdTimer = null;
 const v2 = () => !!(durum && durum.v === 2);
-function showOnboard(done) {
+// 05.12 (Resul): three questions on opening (understands / writes with the Kurdish alphabet / reads), a clearer page;
+// old users who answered the two questions are asked again once, with their old answers already marked
+function showOnboard(done, old) {
   for (const id of ["lock", "who", "claim", "dl", "install", "tasks", "bar"]) if ($(id)) $(id).hidden = true;
-  const box = el("section", "card"), ans = {}; box.id = "onboard";
-  const go = el("button", "primary", "Berdewam · Devam"); go.type = "button"; go.disabled = true;
-  const q = (k, ku, tr) => {
-    const w = el("div"), row = el("div", "row"); w.append(el("p", null, ku), el("p", "tr", tr));
-    for (const [v, l] of [["E", "Erê · Evet"], ["N", "Na · Hayır"]]) {
-      const b = el("button", null, l); b.type = "button"; b.setAttribute("aria-pressed", "false");
-      b.onclick = () => { ans[k] = v; for (const x of row.children) { x.classList.toggle("primary", x === b); x.setAttribute("aria-pressed", String(x === b)); } go.disabled = !(ans.x && ans.n); };
+  const box = el("section", "card ob"), ans = {}; box.id = "onboard";
+  if (old) { if (old.n) ans.n = old.n; if (old.x) ans.x = old.x; }
+  const go = el("button", "primary big", "Berdewam · Devam"); go.type = "button";
+  const ready = () => { go.disabled = !(ans.f && ans.x && ans.n); };
+  const q = (k, i, ku, tr, help, opts) => {
+    const w = el("div", "obq"), row = el("div", "obrow"), head = el("div", "obhead");
+    head.append(el("span", "obn", String(i)), el("div"));
+    head.lastChild.append(el("p", "obku", ku), el("p", "obtr", tr));
+    w.append(head);
+    if (help) w.append(el("p", "obhelp", help));
+    for (const [v, l, t] of opts) {
+      const b = el("button", "obb"); b.type = "button"; b.append(el("b", null, l), el("span", null, t));
+      const on = () => { for (const x of row.children) { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); } };
+      b.setAttribute("aria-pressed", "false"); b.onclick = () => { ans[k] = v; on(); ready(); };
+      if (ans[k] === v) setTimeout(on, 0);
       row.append(b);
     }
     w.append(row); return w;
   };
-  box.append(el("h2", null, "Du pirs · İki soru"), q("x", "Tu dizanî bi kurdî binivîsî?", "Kürtçe yazmayı biliyor musun?"), q("n", "Tu dizanî bi kurdî bixwînî?", "Kürtçe okumayı biliyor musun?"),
-    el("p", "tr", "Bersiva rast ji me re girîng e. Kesê ku nikare binivîse jî bi guhdariyê gelek alîkariyê dike. · Doğru cevap bizim için önemli. Yazamayan da dinleyerek çok yardım eder."), go);
-  go.onclick = async () => { if (!(ans.x && ans.n)) return; go.disabled = true; await saveZiman(ans.n, ans.x); box.remove(); done(); };
+  const yn = [["E", "Erê", "Evet"], ["N", "Na", "Hayır"]];
+  box.append(el("h2", "obtitle", "Sê pirs · Üç soru"),
+    el("p", "obtr", "Li gorî bersivên te em karên guncav nîşan didin. · Cevaplarına göre sana uygun işleri gösteririz."),
+    q("f", 1, "Tu Kurmancî fêm dikî?", "Kurmancî konuşulunca anlıyor musun?", null, [["E", "Erê", "Evet"], ["H", "Hinekî", "Biraz"], ["N", "Na", "Hayır"]]),
+    q("x", 2, "Tu dikarî Kurmancî bi alfabeya kurdî binivîsî?", "Kurmancîyi Kürt alfabesiyle yazabiliyor musun?", "ç ş ê î û · x q w", yn),
+    q("n", 3, "Tu dikarî nivîsa Kurmancî bixwînî?", "Kurmancî bir yazıyı okuyabiliyor musun?", null, yn),
+    el("p", "obtr", "Bersiva rast ji me re girîng e. Kesê ku nikare binivîse jî bi guhdariyê gelek alîkariyê dike. · Doğru cevap bizim için önemli. Yazamayan da dinleyerek çok yardım eder."), go);
+  ready();
+  go.onclick = async () => { if (!(ans.f && ans.x && ans.n)) return; go.disabled = true; await saveZiman(ans.n, ans.x, ans.f); box.remove(); done(); };
   $("lock").parentNode.insertBefore(box, $("lock"));
 }
 // ISTEK 17 (PLAN (e)): ask for reminders as the 3rd setup step; "later" asks again every 3 days, at most 3 more times
@@ -424,9 +440,9 @@ function showPushAsk(done) {
   }
   $("lock").parentNode.insertBefore(box, $("lock"));
 }
-async function saveZiman(n, x) {
-  ziman = { n, x, at: new Date().toISOString() }; await kvSet("ziman", ziman);
-  await tx("out", "readwrite", (s) => { s.put({ id: "ziman-" + Date.now().toString(36), uid, name, task: "ziman", path: "ziman/" + uid, op: "set", data: { n, x }, at: ziman.at, sent: 0 }); });
+async function saveZiman(n, x, f) {
+  ziman = { n, x, f, at: new Date().toISOString() }; await kvSet("ziman", ziman);
+  await tx("out", "readwrite", (s) => { s.put({ id: "ziman-" + Date.now().toString(36), uid, name, task: "ziman", path: "ziman/" + uid, op: "set", data: { n, x, f }, at: ziman.at, sent: 0 }); });
   if (n + x !== "EE") await kvSet("niviskey", null);
   await askNivisKey(); queueSync();
 }
@@ -935,6 +951,9 @@ async function openTask(t) {
   try {
     const lk = t.lock ? await kvGet("lock-" + t.lock) : null;
     if (t.lock && !lk) throw new Error("lock");
+    // 05.12 (Resul could not see the readers' part): a home-screen app never gets the "#deng.<team key>" link (iPhone keeps it
+    // apart from Safari), so the group link can be pasted here once; the key is kept on this device after that
+    if (t.team && !teamKey) await askTeamLink(t);
     if (t.team && !teamKey) throw new Error("team");
     html = await openFile(t.file, lk || (t.team ? teamKey : t.nk ? await kvGet("niviskey") : null));
   }
@@ -949,6 +968,17 @@ $("fGorus").onclick = () => openGorus(openId);
 $("back").onclick = () => { const was = openId; clearInterval(holdTimer); if (was) release(was); closeSubs(); openId = null; $("frame").hidden = true; $("ifr").srcdoc = ""; if (window.__dlxReloadOnBack) { location.reload(); return; } showTasks(was); if (was) finishCheck(was); loadDurum().then((ch) => { if (ch && !openId) showTasks(); }); };
 
 // ---------- ISTEK 22–23: admin screen (only on a device in index.admin that holds the admin key; the server checks both again) ----------
+async function askTeamLink(t) {
+  const v = prompt("Ev beş tenê ji bo koma WhatsAppê ye. Girêdana ji komê kopî bike û li vir bi cih bike.\nBu bölüm WhatsApp grubu için. Gruptaki bağlantıyı kopyalayıp buraya yapıştır.");
+  if (!v) return;
+  let h = v.trim(); const i = h.indexOf("#"); if (i >= 0) h = h.slice(i + 1);
+  try { h = decodeURIComponent(h); } catch (e) {}
+  const bang = h.indexOf("!"); if (bang > 0) h = h.slice(0, bang);
+  const dot = h.indexOf("."); const tk = dot > 0 ? h.slice(dot + 1) : h;
+  if (!tk) return;
+  try { const k = await derive(tk); await openFile(t.file, k); teamKey = k; await kvSet("teamkey", k); }
+  catch (e) { alert("Ev girêdan nehat naskirin. · Bu bağlantı tanınmadı."); }
+}
 async function isAdminDev() { return (index.admin || []).includes(await h16(uid)) && !!(await kvGet("adminkey")); }
 async function adminSend(op, t, extra) { // one signed "yonetim" record; the server applies it only for an admin uid with a valid signature
   const ak = await kvGet("adminkey"); if (!ak) return false;
@@ -1074,7 +1104,12 @@ var cur=null,BUSY=0;
 function src(a){if(a&&!a.getAttribute("src")&&a._src){a.src=a._src;}}
 function rel(a){try{if(a&&a._used&&a!==cur&&a.paused&&a.getAttribute("src")){a._src=a._src||a.getAttribute("src");a.removeAttribute("src");a.load();}}catch(e){}}
 function stopOthers(a){document.querySelectorAll("audio").forEach(function(x){try{if(x!==a&&!x.paused)x.pause();}catch(e){}});}
-function start(a){var tried=0;function go(){var p;try{p=a.play();}catch(e){return;}if(p&&p.catch)p.catch(function(e){
+// 05.12 (Resul: "a speed change goes back to 1x on the next clip"): the last speed chosen in the player's menu stays for every clip
+var RK="dlx-rate";function rate(){var v=+localStorage.getItem(RK);return v>=0.25&&v<=4?v:1;}
+function setRate(a){try{var r=rate();if(a.defaultPlaybackRate!==r)a.defaultPlaybackRate=r;if(a.playbackRate!==r)a.playbackRate=r;}catch(e){}}
+document.addEventListener("ratechange",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement)||a.seeking)return;var r=a.playbackRate;if(r>=0.25&&r<=4&&r!==rate()&&!a._rl){localStorage.setItem(RK,String(r));document.querySelectorAll("audio").forEach(function(x){if(x!==a){x._rl=1;setRate(x);x._rl=0;}});}},true);
+document.addEventListener("loadedmetadata",function(e){var a=e.target;if(a instanceof HTMLMediaElement){a._rl=1;setRate(a);a._rl=0;}},true);
+function start(a){setRate(a);var tried=0;function go(){var p;try{p=a.play();}catch(e){return;}if(p&&p.catch)p.catch(function(e){
  if(e&&e.name!=="AbortError"&&a===cur&&!tried++){try{src(a);a.load();}catch(_){}setTimeout(function(){if(a===cur&&a.paused)go();},150);}});}go();}
 function see(li,smooth){try{li.scrollIntoView({block:"center",behavior:smooth?"smooth":"auto"});}catch(e){try{li.scrollIntoView();}catch(_){}}}
 function playLi(li,scroll){if(!li)return;var a=li.querySelector("audio");
@@ -1111,7 +1146,7 @@ function setup(){var L=items();if(!L.length||!L[0].querySelector("audio"))return
  // 33: only the current clip replays from the start until it has played loops() times
  document.addEventListener("ended",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement)||a!==cur)return;a._t=a._t||1;if(a._t<loops()){a._t++;try{a.currentTime=0;}catch(_){}start(a);}},true);
  // a clip started by hand (its own play button) becomes the current one
- document.addEventListener("play",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement))return;a._used=1;if(a!==cur){cur=a;a._t=1;}},true);
+ document.addEventListener("play",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement))return;a._used=1;a._rl=1;setRate(a);a._rl=0;if(a!==cur){cur=a;a._t=1;}},true);
  // clips more than a screen away from view give their media back; they get it again before they come into view
  try{var io=new IntersectionObserver(function(es){es.forEach(function(x){var a=x.target;if(x.isIntersecting)src(a);else rel(a);});},{rootMargin:"150% 0px"});
   L.forEach(function(li){var a=li.querySelector("audio");if(a)io.observe(a);});}catch(e){}

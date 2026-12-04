@@ -107,6 +107,20 @@ textarea{width:100%;min-height:90px;border-radius:8px;border:1px solid var(--lin
 #tasks{padding-bottom:84px}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:7;background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:12px 14px;max-width:688px;margin:0 auto}
 @media (prefers-reduced-motion:reduce){#tabbar{transition:none}}
+/* 05.12: the three opening questions, large and clear */
+.ob{gap:18px;padding:20px}
+.ob .obtitle{font-size:1.6rem}
+.obq{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.obhead{display:flex;gap:12px;align-items:flex-start}
+.obn{flex:none;width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:flex;align-items:center;justify-content:center;font:700 1.05rem var(--body)}
+.obku{font:700 1.2rem/1.35 var(--body);color:var(--fg)}
+.obtr{font-size:1rem;color:var(--muted);line-height:1.45}
+.obhelp{font:600 1rem var(--body);letter-spacing:.08em;color:var(--accent)}
+.obrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
+.obb{flex-direction:column;gap:0;min-height:62px;border-width:2px;border-radius:10px;background:var(--card)}
+.obb b{font-size:1.15rem}.obb span{font-size:.85rem;font-weight:500;color:var(--muted)}
+.obb.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}.obb.on span{color:var(--accent-fg)}
+button.big{min-height:54px;font-size:1.1rem}
 </style>
 </head>
 <body>
