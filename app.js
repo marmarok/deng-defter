@@ -222,6 +222,7 @@ async function afterUnlock(fresh) {
   // 02.12 (ISTEK 12–13): two language questions before anything else, also for old users (asked once)
   // 02.12 (ISTEK 17): on iPhone, adding to the home screen comes before the questions (the home-screen app starts empty)
   if (iosTab() && (await pushAskDue())) { showPushAsk(() => afterUnlock(true)); return; }
+  if (!(await kvGet("unsnooze-0512"))) { await kvSet("snooze", {}); await kvSet("unsnooze-0512", 1); } // 05.12: the hide swipe is gone; hidden cards come back
   { const z = await kvGet("ziman"); if (!z || !z.f) { showOnboard(() => afterUnlock(true), z); return; } }
   if (await pushAskDue()) { showPushAsk(() => afterUnlock(true)); return; }
   await applyZiman(); askNivisKey(); askAdminKey();
@@ -1101,17 +1102,29 @@ function swipeToast(txt, undoFn) {
 async function swipeCard(id, dir) {
   if (dir > 0) { const p = (await kvGet("pin")) || [], on = !p.includes(id); await kvSet("pin", on ? [id, ...p] : p.filter((x) => x !== id)); toast(on ? "⭐ Ji bo paşê · Sonraya ayrıldı (üstte)" : "⭐ rakirin · kaldırıldı"); showTasks(); return; }
   const z = (await kvGet("snooze")) || {}; z[id] = Date.now() + 7 * 864e5; await kvSet("snooze", z); showTasks();
-  swipeToast("Niha na · 7 roj veşartî · 7 gün gizlendi", async () => { const y = (await kvGet("snooze")) || {}; delete y[id]; await kvSet("snooze", y); showTasks(); });
+  swipeToast("7 roj veşartî: Profîl → Veşartî · 7 gün gizlendi: Profil → Gizlenenler", async () => { const y = (await kvGet("snooze")) || {}; delete y[id]; await kvSet("snooze", y); showTasks(); });
 }
+// 05.12 (Resul: "turn off the hide-for-7-days swipe, I cannot find hidden cards; swipe between the bottom tabs instead"):
+// a sideways swipe on the main screen moves to the next/previous tab; cards are no longer swiped
 (function swipes() {
-  let x0 = 0, y0 = 0, card = null;
-  document.addEventListener("touchstart", (e) => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; card = e.target.closest && e.target.closest("#cards .card[data-tid]"); }, { passive: true });
-  let last = 0;
+  let x0 = 0, y0 = 0, ok = false, last = 0;
+  document.addEventListener("touchstart", (e) => {
+    const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY;
+    const tg = e.target;
+    ok = e.touches.length === 1 && $("frame").hidden && !!$("tabbar") && !$("tabbar").hidden &&
+      !(tg.closest && tg.closest("input,textarea,select,.signs,[data-noswipe]")) && !document.querySelector("#onboard,#pushask");
+    // a strip that scrolls sideways keeps its own swipe
+    for (let n = tg; ok && n && n !== document.body; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) ok = false;
+  }, { passive: true });
   document.addEventListener("touchend", (e) => {
+    if (!ok) return; ok = false;
     const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
-    if (Date.now() - last < 500) return; // one gesture, one action
-    if (Math.abs(dx) < 80 || Math.abs(dx) < 2 * Math.abs(dy)) return;
-    if (card) { last = Date.now(); swipeCard(card.dataset.tid, dx); }
+    if (Date.now() - last < 500) return;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+    const ids = [...$("tabbar").children].filter((b) => !b.hidden).map((b) => b.dataset.tab), i = ids.indexOf(tab);
+    const to = ids[i + (dx < 0 ? 1 : -1)];
+    if (i < 0 || !to) return;
+    last = Date.now(); setTab(to);
   }, { passive: true });
 })();
 async function snoozedCard() { // Profile: hidden tasks come back from here
@@ -1138,7 +1151,8 @@ function src(a){if(a&&!a.getAttribute("src")&&a._src){a.src=a._src;}}
 function rel(a){try{if(a&&a._used&&a!==cur&&a.paused&&a.getAttribute("src")){a._src=a._src||a.getAttribute("src");a.removeAttribute("src");a.load();}}catch(e){}}
 function stopOthers(a){document.querySelectorAll("audio").forEach(function(x){try{if(x!==a&&!x.paused)x.pause();}catch(e){}});}
 // 05.12 (Resul: "a speed change goes back to 1x on the next clip"): the last speed chosen in the player's menu stays for every clip
-var RK="dlx-rate";function rate(){var v=+localStorage.getItem(RK);return v>=0.25&&v<=4?v:1;}
+// 05.12 later (Resul): the speed belongs to one task only; another task starts at normal speed
+var RK="dlx-rate-"+(window.DLX_TASK||"x");function rate(){var v=+localStorage.getItem(RK);return v>=0.25&&v<=4?v:1;}
 function setRate(a){try{var r=rate();if(a.defaultPlaybackRate!==r)a.defaultPlaybackRate=r;if(a.playbackRate!==r)a.playbackRate=r;}catch(e){}}
 document.addEventListener("ratechange",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement)||a.seeking)return;var r=a.playbackRate;if(r>=0.25&&r<=4&&r!==rate()&&!a._rl){localStorage.setItem(RK,String(r));document.querySelectorAll("audio").forEach(function(x){if(x!==a){x._rl=1;setRate(x);x._rl=0;}});}},true);
 document.addEventListener("loadedmetadata",function(e){var a=e.target;if(a instanceof HTMLMediaElement){a._rl=1;setRate(a);a._rl=0;}},true);
