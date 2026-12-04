@@ -1068,9 +1068,18 @@ function loops(){var v=+localStorage.getItem(K);return LOOPS.indexOf(v)>=0?v:3;}
 function items(){return Array.prototype.slice.call(document.querySelectorAll("ol#l > li"));}
 function answered(li){return !!li.querySelector(".b button[aria-pressed=true]");}
 function num(li){var b=li.querySelector(".b button[data-q]");return b?b.dataset.q:String(items().indexOf(li)+1);}
-function playLi(li,scroll){if(!li)return;var a=li.querySelector("audio");if(a){a._t=1;if(a.paused){a.currentTime=0;a.play().catch(function(){});}}
- document.querySelectorAll("audio").forEach(function(x){if(x!==a&&!x.paused)x.pause();});
- if(scroll!==false)li.scrollIntoView({block:"center",behavior:"smooth"});}
+// 04.12 (Resul: after some answers the list stops moving, the sound stops, and further taps play earlier clips): one current clip,
+// one scroll per answer, clips far from the screen give their media back (WebKit keeps a player per loaded clip), every step guarded.
+var cur=null,BUSY=0;
+function src(a){if(a&&!a.getAttribute("src")&&a._src){a.src=a._src;}}
+function rel(a){try{if(a&&a._used&&a!==cur&&a.paused&&a.getAttribute("src")){a._src=a._src||a.getAttribute("src");a.removeAttribute("src");a.load();}}catch(e){}}
+function stopOthers(a){document.querySelectorAll("audio").forEach(function(x){try{if(x!==a&&!x.paused)x.pause();}catch(e){}});}
+function start(a){var tried=0;function go(){var p;try{p=a.play();}catch(e){return;}if(p&&p.catch)p.catch(function(e){
+ if(e&&e.name!=="AbortError"&&a===cur&&!tried++){try{src(a);a.load();}catch(_){}setTimeout(function(){if(a===cur&&a.paused)go();},150);}});}go();}
+function see(li,smooth){try{li.scrollIntoView({block:"center",behavior:smooth?"smooth":"auto"});}catch(e){try{li.scrollIntoView();}catch(_){}}}
+function playLi(li,scroll){if(!li)return;var a=li.querySelector("audio");
+ if(a){cur=a;src(a);stopOthers(a);a._t=1;try{a.currentTime=0;}catch(e){}start(a);}
+ if(scroll!==false){see(li,true);var t=++BUSY;setTimeout(function(){if(t!==BUSY)return;var r=li.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight||r.top<-20||r.bottom>innerHeight+20)see(li,false);},900);}}
 function el(t,c,x){var e=document.createElement(t);if(c)e.style.cssText=c;if(x)e.textContent=x;return e;}
 var BTN="font:inherit;font-size:.85rem;padding:4px 10px;border-radius:999px;border:1px solid var(--line,#ccc);background:var(--panel,#fff);color:var(--fg,#222);cursor:pointer";
 function paintBar(){if(!bar)return;var L=items(),maxA=-1;L.forEach(function(li,i){if(answered(li))maxA=i;});
@@ -1092,13 +1101,20 @@ function setup(){var L=items();if(!L.length||!L[0].querySelector("audio"))return
  lp.onclick=function(){var v=LOOPS[(LOOPS.indexOf(loops())+1)%LOOPS.length];localStorage.setItem(K,v);sl();};
  var sk=el("div","display:flex;flex-wrap:wrap;gap:4px;align-items:center;flex-basis:100%");sk.dataset.sk=1;
  bar.append(u,lp,sk);var top=document.querySelector(".top");(top||L[0].parentNode).insertAdjacentElement(top?"beforeend":"beforebegin",bar);
- // 32: answering starts the next clip at once (if the page did not), stops the others, scrolls; saving runs in the background
+ // 32: answering moves to the next clip at once, inside the tap (iOS keeps the tap's permission to play); the page's own go() is
+ // switched off so only one scroll runs; the page's onclick (saving) has already run when this bubbles up
+ try{if(typeof window.go==="function")window.go=function(){};}catch(e){}
  document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest(".b button");if(!b)return;var li=b.closest("li");if(!li||!li.parentNode||li.parentNode.id!=="l")return;
   last={q:b.dataset.q,li:li};var nx=li.nextElementSibling;
-  setTimeout(function(){if(nx){var a=nx.querySelector("audio");if(a&&a.paused)playLi(nx);else playLi(nx,true);}paintBar();},0);});
- // 33: a clip replays from the start until it has played loops() times
- document.addEventListener("ended",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement))return;a._t=a._t||1;if(a._t<loops()){a._t++;a.currentTime=0;a.play().catch(function(){});}},true);
- document.addEventListener("play",function(e){var a=e.target;if(a instanceof HTMLMediaElement&&a.currentTime<0.2&&!a._loop)a._t=a._t||1;},true);
+  try{if(nx)playLi(nx);else{stopOthers(null);cur=null;}}catch(err){}
+  setTimeout(function(){try{paintBar();}catch(err){}},0);});
+ // 33: only the current clip replays from the start until it has played loops() times
+ document.addEventListener("ended",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement)||a!==cur)return;a._t=a._t||1;if(a._t<loops()){a._t++;try{a.currentTime=0;}catch(_){}start(a);}},true);
+ // a clip started by hand (its own play button) becomes the current one
+ document.addEventListener("play",function(e){var a=e.target;if(!(a instanceof HTMLMediaElement))return;a._used=1;if(a!==cur){cur=a;a._t=1;}},true);
+ // clips more than a screen away from view give their media back; they get it again before they come into view
+ try{var io=new IntersectionObserver(function(es){es.forEach(function(x){var a=x.target;if(x.isIntersecting)src(a);else rel(a);});},{rootMargin:"150% 0px"});
+  L.forEach(function(li){var a=li.querySelector("audio");if(a)io.observe(a);});}catch(e){}
  new MutationObserver(function(){if(ready)paintBar();}).observe(document.getElementById("l"),{subtree:true,attributes:true,attributeFilter:["aria-pressed"]});
  // 35: reopening returns to the first clip after the last answered one (answers arrive from the db shortly after load)
  var t0=Date.now(),seen=-1,stable=0;(function wait(){var n=document.querySelectorAll(".b button[aria-pressed=true]").length;stable=n===seen?stable+1:0;seen=n;
