@@ -1196,7 +1196,17 @@ var Y=window.DLX_POS||0;if(Y<200)return;function go(){if(document.querySelector(
 function top(){var b=document.createElement("button");b.type="button";b.textContent="⤒ Serî · Başa";b.style.cssText="position:fixed;right:12px;bottom:16px;z-index:9;font:600 14px system-ui;padding:8px 12px;border-radius:999px;border:1px solid #bbb;background:#fff;color:#222";
  b.onclick=function(){scrollTo({top:0,behavior:"smooth"});b.remove();};document.body.append(b);setTimeout(function(){b.remove();},8000);}
 function start(){if(go())return;var t0=Date.now(),mo=new MutationObserver(function(){if(go()||Date.now()-t0>10000)mo.disconnect();});mo.observe(document.documentElement,{childList:true,subtree:true});setTimeout(function(){mo.disconnect();go();},10000);}
-if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();})();`;
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();})();
+// 05.12 (Resul): a swipe from the left edge to the right goes back to the task list, like the Back button
+(function(){var ex=-1,ey=0,ar=null;
+function arrow(){if(ar)return ar;ar=document.createElement("div");ar.textContent="‹";ar.style.cssText="position:fixed;left:0;top:50%;z-index:99;width:44px;height:44px;margin-top:-22px;border-radius:50%;background:rgba(47,107,79,.9);color:#fff;font:700 30px/40px system-ui;text-align:center;pointer-events:none;opacity:0;transform:translateX(-44px)";document.body.append(ar);return ar;}
+addEventListener("touchstart",function(e){ex=-1;if(e.touches.length!==1)return;var t=e.touches[0];if(t.clientX<=28){ex=t.clientX;ey=t.clientY;}},{passive:true});
+addEventListener("touchmove",function(e){if(ex<0||e.touches.length!==1)return;var t=e.touches[0],dx=t.clientX-ex,dy=t.clientY-ey;if(Math.abs(dy)>60&&Math.abs(dy)>dx){ex=-1;if(ar)ar.style.opacity=0;return;}
+ var a=arrow(),k=Math.max(0,Math.min(1,dx/90));a.style.opacity=k;a.style.transform="translateX("+(-44+54*k)+"px)";},{passive:true});
+addEventListener("touchend",function(e){if(ex<0)return;var t=e.changedTouches[0],dx=t.clientX-ex,dy=t.clientY-ey;ex=-1;if(ar){ar.style.opacity=0;ar.style.transform="translateX(-44px)";}
+ if(dx>90&&Math.abs(dy)<80)parent.postMessage({dlx:1,id:0,op:"back"},"*");},{passive:true});
+addEventListener("touchcancel",function(){ex=-1;if(ar)ar.style.opacity=0;},{passive:true});
+})();`;
 
 // ---------- the db the task page sees ----------
 const SHIM = `(function(){var n=0,pend={},subs={};
@@ -1282,6 +1292,7 @@ window.addEventListener("message", async (e) => {
     else if (m.op === "unsub") { delete subs[m.sid]; return; }
     else if (m.op === "profiles") out = { ps: Object.fromEntries((m.ids || []).filter((x) => x === uid).map((x) => [x, { name }])) };
     else if (m.op === "diag") return;
+    else if (m.op === "back") { if (!$("frame").hidden) $("back").click(); return; }
     else if (m.op === "pos") { kvSet("pos-" + task, { y: m.y, h: m.h, at: Date.now() }); headerOnScroll(task, m.y); return; }
     reply({ ok: true, out });
   } catch (err) { reply({ ok: false, err: String((err && err.message) || err) }); }
