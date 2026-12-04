@@ -910,6 +910,12 @@ function taskCardRaw({ t, n, tot, done, lv, taken, admin }) {
     row.append(cl);
   }
   if (t.trust) meta.append(el("span", null, "🛡 tenê yên pêbawer · yalnız güvenilenler"));
+  // 05.12: on the owner's device a group task shows its link, to share by hand with trusted people
+  if (admin && t.team && index.teamAdmin) {
+    const cp = el("button", null, "🔗 Girêdanê kopî bike · Bağlantıyı kopyala");
+    cp.onclick = () => copyTeamLink(cp);
+    row.append(cp);
+  }
   c.append(row);
   return c;
 }
@@ -978,7 +984,24 @@ function headerOnScroll(task, y) {
   if (y < 80 || y < hdrY - 40) hd.hidden = false; else if (y > hdrY + 40) hd.hidden = true;
   if (Math.abs(y - hdrY) > 40 || y < 80) hdrY = y;
 }
+async function teamPassword() {
+  const ak = await kvGet("adminkey"); if (!ak || !index.teamAdmin) return null;
+  const buf = Uint8Array.from(atob(index.teamAdmin), (c) => c.charCodeAt(0));
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, await derive(ak), buf.slice(12));
+  return (await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text()).trim();
+}
+async function copyTeamLink(btn) {
+  let pw = null; try { pw = await teamPassword(); } catch (e) {}
+  if (!pw) { alert("Girêdan nehat vekirin. · Bağlantı açılamadı (yönetici anahtarı yok)."); return; }
+  if (!teamKey) { try { teamKey = await derive(pw); await kvSet("teamkey", teamKey); } catch (e) {} }
+  const link = location.origin + location.pathname + "#deng." + pw;
+  let ok = false; try { await navigator.clipboard.writeText(link); ok = true; } catch (e) {}
+  if (ok) { const t0 = btn.textContent; btn.textContent = "✓ Hat kopîkirin · Kopyalandı"; setTimeout(() => { btn.textContent = t0; }, 2500); }
+  else prompt("Girêdanê kopî bike · Bağlantıyı kopyala:", link);
+}
 async function askTeamLink(t) {
+  // the owner's device opens group tasks with no link at all
+  if (await isAdminDev()) { try { const pw = await teamPassword(); if (pw) { const k = await derive(pw); await openFile(t.file, k); teamKey = k; await kvSet("teamkey", k); return; } } catch (e) {} }
   const v = prompt("Ev beş tenê ji bo koma WhatsAppê ye. Girêdana ji komê kopî bike û li vir bi cih bike.\nBu bölüm WhatsApp grubu için. Gruptaki bağlantıyı kopyalayıp buraya yapıştır.");
   if (!v) return;
   let h = v.trim(); const i = h.indexOf("#"); if (i >= 0) h = h.slice(i + 1);
