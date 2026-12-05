@@ -246,7 +246,7 @@ async function seenToday() {
 
 // ---------- download everything once, so it opens offline ----------
 async function download() {
-  const mine = []; for (const t of index.tasks) if (!t.lock || (await kvGet("lock-" + t.lock))) mine.push(t); // 29.11: skip others' tests
+  const mine = []; for (const t of index.tasks) if (t.file && !t.lock || (await kvGet("lock-" + t.lock))) mine.push(t); // 29.11: skip others' tests
   const files = mine.map((t) => t.file);
   let have = [];
   try { const c = await caches.open("defter-data"); have = (await c.keys()).map((r) => new URL(r.url).pathname.split("/").pop()); } catch (e) {}
@@ -646,14 +646,15 @@ async function celebrateCard(sc) {
   imported = 0;
   return c;
 }
-function oldCard(me) {
-  const old = index.old || [];
+function oldCard(me, sc) {
+  // 05.12: tests closed after Resul finished them (still in index.tasks with "old"), newest first, then the older list
+  const old = [...index.tasks.filter((t) => t.old).map((t) => ({ id: t.id, ku: t.ku, tr: t.tr || "", when: t.old })), ...(index.old || [])];
   if (!old.length) return null;
   const c = el("div", "oldbox");
   const b = el("button", null, `📜 Testên kevn · Eski testler (${old.length})`); b.type = "button";
   const ul = el("ul", "old"); ul.hidden = true;
   for (const o of old) {
-    const v = me && me.tasks && me.tasks[o.id];
+    const p = sc && sc.prog[o.id], v = p && p.n ? { n: p.n, total: p.tot } : me && me.tasks && me.tasks[o.id];
     const li = el("li"); li.append(el("span", null, `${o.ku} · ${o.tr}`), el("span", "tr", ` ${o.when}`));
     if (v) li.append(el("span", "okc", v.total && v.n >= v.total ? " ✓" : ` ${v.n}${v.total ? "/" + v.total : ""}`));
     ul.append(li);
@@ -792,7 +793,7 @@ async function showTasks(justFinished) {
   const box = $("cards"); box.textContent = "";
   const me = await findMe(), sc = await score(me);
   await paintChrome(sc);
-  if (pendingOpen) { const t = (index.tasks || []).find((x) => x.id === pendingOpen); pendingOpen = null; if (t) setTimeout(() => openTask(t), 0); }
+  if (pendingOpen) { const t = (index.tasks || []).find((x) => x.id === pendingOpen); pendingOpen = null; if (t && !t.old) setTimeout(() => openTask(t), 0); }
   if (tab === "profil") { await profileView(box, me, sc); refreshSync(); return; }
   if (tab === "peshbirk") { box.append(boardCard(me, sc)); refreshSync(); return; }
   if (tab === "mal") { const cheer = await celebrateCard(sc); if (cheer) box.append(cheer); }
@@ -812,6 +813,7 @@ async function showTasks(justFinished) {
   const rows = [], pins = (await kvGet("pin")) || [], snz = (await kvGet("snooze")) || {};
   if (!durum) durum = await kvGet("durum");
   for (const [i, t] of index.tasks.entries()) {
+    if (t.old) continue; // 05.12: finished tests live in the old list
     if ((snz[t.id] || 0) > Date.now()) continue; // ISTEK 9: "not now" hides a task for 7 days
     if (t.lock && !(await kvGet("lock-" + t.lock))) continue; // a locked test: only on a device that has its key
     const { n = 0, tot = 0 } = sc.prog[t.id] || {};
@@ -858,7 +860,7 @@ async function showTasks(justFinished) {
     for (const r of open.filter(inTab)) box.append(taskCard(r));
     const f2 = fin.filter(inTab);
     if (f2.length) { box.append(el("p", "sep", "Yên qediyayî · Bitenler")); for (const r of f2) box.append(taskCard(r)); }
-    if (tab === "guhdari") { const oc = oldCard(me); if (oc) box.append(oc); }
+    if (tab === "guhdari") { const oc = oldCard(me, sc); if (oc) box.append(oc); }
   }
   refreshSync();
 }
@@ -949,6 +951,7 @@ async function setReminder(on, msg) {
 
 let openId = null, pendingOpen = null;
 async function openTask(t) {
+  if (t.old) return; // 05.12: a finished test has no page any more
   const hr = await hold(t, (t._n || 0) > 0);
   if (hr && hr.ok === false) { alert(WHY[hr.why] || WHY.dolu); return; }
   clearInterval(holdTimer); if (t.cap && v2()) holdTimer = setInterval(() => hold(t, true), 10 * 60e3);
@@ -1048,7 +1051,7 @@ async function adminView() {
   cb.onchange = async () => { if (cb.checked && !confirm("Hemû kar ji bo hemûyan bigire? · Bütün işler herkese kapansın mı?")) { cb.checked = false; return; } await adminSend("hemu", "*", { on: cb.checked }); };
   all.append(cb, el("b", null, " ⏸ Hemûyan bigire · Hepsini kapat")); tk.append(all);
   for (const t of index.tasks) {
-    if (t.guide) continue;
+    if (t.guide || t.old) continue;
     const row = el("div", "row"); row.style.cssText = "flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid var(--line);padding:6px 0";
     const sel = el("select"); for (const [v, l] of [["ac", "Herkese açık"], ["kapat", "Herkese kapalı"], ["tene", "Yalnız seçilenler"]]) { const o = el("option", null, l); o.value = v; sel.append(o); }
     sel.value = (c.kapali || {})[t.id] ? "kapat" : (c.tene || {})[t.id] ? "tene" : "ac";
