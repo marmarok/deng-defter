@@ -428,7 +428,8 @@ function showOnboard(done, old) {
     const [s, opts] = reads[i]; screen(2 + i);
     box.append(el("p", "obtr", `Hevok ${i + 1} / 3 · Hevokê bixwîne, wêneyê wê bitikîne · Cümleyi oku, resmine dokun`), el("p", "obs", s));
     const row = el("div", "obcol");
-    for (const o of pick3(opts)) { const x = btn("obe", o); x.onclick = () => { x.classList.add("on"); res.r[i] = o === opts[0] ? 1 : 0; setTimeout(() => (i < 2 ? readQ(i + 1) : afterRead()), 220); }; row.append(x); }
+    // no timer between screens: the first word's sound must start inside this tap (iOS)
+    for (const o of pick3(opts)) { const x = btn("obe", o); x.onclick = () => { res.r[i] = o === opts[0] ? 1 : 0; i < 2 ? readQ(i + 1) : afterRead(); }; row.append(x); }
     const no = btn("obsmall", "Nizanim · Bilmiyorum"); no.onclick = () => { res.r[i] = 0; i < 2 ? readQ(i + 1) : afterRead(); };
     box.append(row, no);
   }
@@ -441,12 +442,13 @@ function showOnboard(done, old) {
     const keys = el("div", "obk");
     for (const c of OB_KUR) { const k = el("button", null, c); k.type = "button"; k.onclick = () => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; inp.value = inp.value.slice(0, a) + c + inp.value.slice(b); inp.focus(); try { inp.setSelectionRange(a + 1, a + 1); } catch (e) {} nx.disabled = !inp.value.trim(); }; keys.append(k); }
     const nx = btn("primary big", "Paşê · İleri"); nx.disabled = true;
-    const next = () => { const v = inp.value.trim().toLowerCase().normalize("NFC"); res.w[i] = { a: v, ok: lev(v, w) <= 1 ? 1 : 0 }; i < 2 ? writeQ(i + 1) : finish(); };
+    // one slip is forgiven, but never on a Kurdish letter (ê î û ç ş x w q): writing those is what is being checked
+    const next = () => { const v = inp.value.trim().toLowerCase().normalize("NFC"), sp = (z) => z.replace(/[^êîûçşxwq]/g, ""); res.w[i] = { a: v, ok: lev(v, w) <= 1 && sp(v) === sp(w) ? 1 : 0 }; i < 2 ? writeQ(i + 1) : finish(); };
     inp.oninput = () => { nx.disabled = !inp.value.trim(); }; inp.onkeydown = (e) => { if (e.key === "Enter" && inp.value.trim()) { e.preventDefault(); next(); } };
     nx.onclick = next;
     const no = btn("obsmall", "Nizanim · Bilmiyorum"); no.onclick = () => { res.w[i] = { a: "", ok: 0 }; i < 2 ? writeQ(i + 1) : finish(); };
     box.append(hear, inp, keys, nx, no, el("p", "obcredit", "Deng: Ebulfîda · Lingua Libre · CC BY 4.0"));
-    play(w); setTimeout(() => { try { inp.focus(); } catch (e) {} }, 300);
+    play(w); try { inp.focus(); } catch (e) {}
   }
   async function finish() {
     const r = res.r.reduce((a, b) => a + b, 0), wk = res.w.reduce((a, b) => a + ((b && b.ok) || 0), 0);
@@ -810,6 +812,8 @@ async function profileView(box, me, sc) {
   box.append(el("h2", null, "Profîl · Profil"));
   box.append(await meCard(me, sc));
   { const sz = await snoozedCard(); if (sz) box.append(sz); }
+  { const rt = el("button", null, "🔁 Ceribandina xwendin û nivîsînê dîsa · Okuma-yazma denemesini yeniden yap"); rt.type = "button";
+    rt.onclick = async () => { const z = (await kvGet("ziman")) || {}; await kvSet("ziman", { ...z, y: null }); location.reload(); }; box.append(rt); }
   if (await isAdminDev()) { const ab = el("button", null, "🛠 Rêveberî · Yönetim"); ab.type = "button"; ab.id = "adminBtn"; ab.onclick = adminView; box.append(ab); }
   // photo stays on this device only (never in a record)
   const pc = el("div", "card"), inp = el("input"); inp.type = "file"; inp.accept = "image/*"; inp.id = "photoIn";
