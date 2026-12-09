@@ -223,7 +223,10 @@ async function afterUnlock(fresh) {
   // 02.12 (ISTEK 17): on iPhone, adding to the home screen comes before the questions (the home-screen app starts empty)
   if (iosTab() && (await pushAskDue())) { showPushAsk(() => afterUnlock(true)); return; }
   if (!(await kvGet("unsnooze-0512"))) { await kvSet("snooze", {}); await kvSet("unsnooze-0512", 1); } // 05.12: the hide swipe is gone; hidden cards come back
-  { const z = await kvGet("ziman"); if (!z || !z.f || !z.y) { showOnboard(() => afterUnlock(true), z); return; } }
+  { const z = await kvGet("ziman");
+    // 09.12 (Resul: "the prove-you-know-Kurdish questions keep coming, annoying"): the owner's and trusted devices are never asked
+    if ((!z || !z.f || !z.y) && name) { const hh = await h16(uid); if ((index.admin || []).includes(hh) || (index.trust || []).includes(hh)) { await saveZiman("E", "E", "E", { v: 1, auto: "trusted" }); } }
+    const z2 = await kvGet("ziman"); if (!z2 || !z2.f || !z2.y) { showOnboard(() => afterUnlock(true), z2); return; } }
   if (await pushAskDue()) { showPushAsk(() => afterUnlock(true)); return; }
   await applyZiman(); askNivisKey(); askAdminKey();
   if (!name) { showWho(); return; }
