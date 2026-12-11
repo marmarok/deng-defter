@@ -248,31 +248,72 @@ async function seenToday() {
 }
 
 // ---------- download everything once, so it opens offline ----------
-async function download() {
-  const mine = []; for (const t of index.tasks) if (t.file && !t.lock || (await kvGet("lock-" + t.lock))) mine.push(t); // 29.11: skip others' tests
-  const files = mine.map((t) => t.file);
-  let have = [];
-  try { const c = await caches.open("defter-data"); have = (await c.keys()).map((r) => new URL(r.url).pathname.split("/").pop()); } catch (e) {}
-  const need = files.filter((f) => !have.includes(f.split("/").pop()));
-  const total = mine.reduce((a, t) => a + (t.size || 0), 0);
-  if (!need.length) { doneDl(total); return; }
-  $("dl").hidden = false;
-  let got = 0, fail = 0;
-  for (const t of mine) {
-    if (!need.includes(t.file)) { got += t.size || 0; continue; }
-    $("dlS").textContent = `${t.ku} · ${(got / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB`;
-    try { const r = await fetch(t.file); if (!r.ok) throw 0; await r.arrayBuffer(); got += t.size || 0; } catch (e) { fail++; }
-    $("dlBar").style.width = (100 * got / Math.max(1, total)) + "%";
+// 12.12 (Resul: "the bar stops halfway, some tasks did not download"): a finished locked test has no file (a device holding
+// its key crashed here before anything downloaded); each file gets three tries; what failed is named, with a retry button;
+// old versions are dropped also after a partial failure (else every new version stayed in the cache); it runs again when the
+// phone is back online or the app comes back to the front; at most one short report row in 6 hours says what failed and why.
+let dlBusy = false, dlFailed = 0;
+async function dlOne(t) {
+  let last = "";
+  for (let a = 0; a < 3; a++) {
+    if (a) await new Promise((r) => setTimeout(r, a * 2500));
+    try {
+      const r = await fetch(t.file, AbortSignal.timeout ? { signal: AbortSignal.timeout(240000) } : {});
+      if (!r.ok) { last = "http " + r.status; continue; }
+      await r.arrayBuffer(); return "";
+    } catch (e) { last = (e && e.name) || "error"; }
   }
-  if (fail) {
-    $("dlT").textContent = "Hin kar nehatin daxistin · Bazı işler inmedi";
-    $("dlS").textContent = "Dema înternet hebe, sepanê dîsa veke. · İnternet varken uygulamayı yeniden aç.";
-    return;
-  }
-  // drop files of older versions
-  try { const c = await caches.open("defter-data"); for (const r of await c.keys()) { const p = new URL(r.url).pathname; if (p.includes("/data/") && !p.endsWith("index.bin") && !files.some((f) => p.endsWith(f))) await c.delete(r); } } catch (e) {}
-  doneDl(total);
+  return last || "error";
 }
+async function download() {
+  if (dlBusy || !index || !index.tasks) return;
+  dlBusy = true;
+  try {
+    const mine = []; for (const t of index.tasks) if (t.file && !t.old && (!t.lock || (await kvGet("lock-" + t.lock)))) mine.push(t); // 29.11: skip others' tests
+    const files = mine.map((t) => t.file);
+    // drop files of older versions; never while offline or while this device's sealed writing list did not load
+    const nivisLoaded = !index.nivis || !(await kvGet("niviskey")) || index.tasks.some((t) => t.nk);
+    if (navigator.onLine && nivisLoaded) {
+      try { const c = await caches.open("defter-data"); for (const r of await c.keys()) { const p = new URL(r.url).pathname; if (p.includes("/data/") && !p.endsWith("/index.bin") && !p.endsWith("/index-nivis.bin") && !files.some((f) => p.endsWith(f))) await c.delete(r); } } catch (e) {}
+    }
+    let have = [];
+    try { const c = await caches.open("defter-data"); have = (await c.keys()).map((r) => new URL(r.url).pathname.split("/").pop()); } catch (e) {}
+    const need = files.filter((f) => !have.includes(f.split("/").pop()));
+    const total = mine.reduce((a, t) => a + (t.size || 0), 0);
+    if (!need.length) { dlFailed = 0; doneDl(total); return; }
+    $("dl").hidden = false; $("dlT").textContent = "Kar tên daxistin… · İşler iniyor…";
+    { const ob = $("dlRetry"); if (ob) ob.remove(); }
+    let got = 0; const failed = [];
+    for (const t of mine) {
+      if (!need.includes(t.file)) { got += t.size || 0; continue; }
+      $("dlS").textContent = `${t.ku} · ${(got / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB`;
+      const err = await dlOne(t);
+      if (err) failed.push({ id: t.id, ku: t.ku, err }); else got += t.size || 0;
+      $("dlBar").style.width = (100 * got / Math.max(1, total)) + "%";
+    }
+    dlFailed = failed.length;
+    if (failed.length) {
+      $("dlT").textContent = "Hin kar nehatin daxistin · Bazı işler inmedi";
+      $("dlS").textContent = "Neketin · İnmeyenler: " + failed.map((f) => f.ku).join(" · ") + ". Dema înternet hebe dîsa dest pê dike. · İnternet olunca kendisi yeniden dener.";
+      const b = el("button", null, "🔁 Dîsa biceribîne · Yeniden dene"); b.type = "button"; b.id = "dlRetry";
+      b.onclick = () => { b.remove(); download(); }; $("dl").append(b);
+      dlReport(failed);
+      return;
+    }
+    doneDl(total);
+  } finally { dlBusy = false; }
+}
+async function dlReport(failed) { // which tasks failed and why: no keys, no answers
+  try {
+    const last = (await kvGet("dlhata-at")) || 0; if (Date.now() - last < 6 * 3600e3) return;
+    await kvSet("dlhata-at", Date.now());
+    let mb = null; try { const e = await navigator.storage.estimate(); mb = { use: Math.round((e.usage || 0) / 1e6), quota: Math.round((e.quota || 0) / 1e6) }; } catch (e) {}
+    const standalone = matchMedia("(display-mode: standalone)").matches || !!navigator.standalone;
+    await write("dlhata", `dlhata/${uid}`, "set", { ver: index.ver, failed: failed.map((f) => ({ id: f.id, err: f.err })), mb, standalone, online: navigator.onLine, at: new Date().toISOString() });
+  } catch (e) {}
+}
+addEventListener("online", () => { if (dlFailed && index) download(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && dlFailed && index && !openId) download(); });
 function doneDl(total) {
   // 02.12 (ISTEK 3): told once as a short note; afterwards only in Profile -> Cihaz û dane
   kvSet("dlMB", total / 1e6);
@@ -818,6 +859,7 @@ async function profileView(box, me, sc) {
   { const rt = el("button", null, "🔁 Ceribandina xwendin û nivîsînê dîsa · Okuma-yazma denemesini yeniden yap"); rt.type = "button";
     rt.onclick = async () => { const z = (await kvGet("ziman")) || {}; await kvSet("ziman", { ...z, y: null }); location.reload(); }; box.append(rt); }
   if (await isAdminDev()) { const ab = el("button", null, "🛠 Rêveberî · Yönetim"); ab.type = "button"; ab.id = "adminBtn"; ab.onclick = adminView; box.append(ab); }
+  { const lb = el("button", null, "🔑 Girêdana testê bi cih bike · Test bağlantısını yapıştır"); lb.type = "button"; lb.id = "linkBtn"; lb.onclick = pasteLink; box.append(lb); }
   // photo stays on this device only (never in a record)
   const pc = el("div", "card"), inp = el("input"); inp.type = "file"; inp.accept = "image/*"; inp.id = "photoIn";
   inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { const img = new Image(); img.onload = async () => { const c = document.createElement("canvas"), z = 160, m = Math.min(img.width, img.height); c.width = c.height = z; c.getContext("2d").drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, z, z); await kvSet("photo", c.toDataURL("image/jpeg", 0.8)); showTasks(); }; img.src = r.result; }; r.readAsDataURL(f); };
@@ -1018,8 +1060,35 @@ async function setReminder(on, msg) {
 }
 
 let openId = null, pendingOpen = null;
+// 12.12 (Resul tapped the old written "Rastkirina Axaftinê" and nothing happened): an old test says so and offers its successor
+const OLD_NEXT = { rastkirin: "rastkirin-tik-1" };
+// 12.12 (Resul: "which tests need punctuation, capitals, proper names? write it at the top of every test"; and what "clean" is)
+const RULE_MERC = "<b>Nivîs:</b> tenê peyv tên jimartin. Peyva şaş: carekê bitikîne (rastkirin ne mecbûr e). Peyva kêm: li navbera du peyvan bitikîne. Tîpên mezin û biçûk û xalbendî nayên jimartin; ji ber wan peyvê nîşan neke. Heke kurtenav wek ku tê xwendin hatibe nivîsîn ('peyede'), wê wek şaş nîşan neke. <b>Deng:</b> <b>Paqij</b>: tenê axaftvan, zelal; dengê paşxaneyê tune ye an jî ewqas sivik e ku tenê bi baldarî tê bihîstin û tu peyvê nagire. <b>Navîn</b>: dengê paşxaneyê yekser tê bihîstin (muzîk, qelebalix, ba, olan) lê hemû peyv zelal in. <b>Xirab</b>: tiştek peyvan digire, axaftina li paş tê fêmkirin, du kes bi hev re diaxivin, muzîk serdest e, deng dixişxişe an qut dibe."
+  + "<br><span style='opacity:.8'><b>Yazı:</b> yalnız sözcükler sayılır. Yanlış sözcüğe bir kez dokun (düzeltmek zorunlu değil). Eksik sözcük: iki sözcüğün arasına dokun. Büyük-küçük harf ve noktalama sayılmaz; bunlar yüzünden sözcük işaretleme. Kısaltma okunuşuyla yazılmışsa ('peyede') yanlış sayma. <b>Ses:</b> <b>Temiz</b>: tek konuşmacı, net; arka ses yok ya da ancak dikkat edince duyuluyor ve hiçbir sözcüğü örtmüyor. <b>Orta</b>: arka ses hemen fark ediliyor (müzik, kalabalık, rüzgâr, yankı) ama her sözcük net. <b>Kötü</b>: bir şey sözcükleri örtüyor, arkadaki konuşma anlaşılıyor, iki kişi üst üste konuşuyor, müzik baskın, ses cızırtılı ya da kesik.</span>";
+const RULE_GUH = "<b>Ji bo guh:</b> peyv û tîpên bi şapik (ê/e, î/i, û/u) û ç/c, ş/s girîng in. Tîpên mezin û biçûk nayên jimartin; tenê kurtenavan bi tîpên mezin binivîse: PYD (ne 'peyede'). Xalbendî ne hewce ye; tenê heke hevok bi dengê xwe eşkere pirs be, '?' deyne (ne mecbûr e)."
+  + "<br><span style='opacity:.8'><b>Kulak için:</b> sözcükler ve şapkalı harfler (ê/e, î/i, û/u) ile ç/c, ş/s önemli. Büyük-küçük harf sayılmaz; yalnız kısaltmaları büyük harfle yaz: PYD ('peyede' değil). Noktalama gerekmez; yalnız cümle sesinden açıkça soruysa '?' koy (zorunlu değil).</span>";
+const RULE_LISTEN = "Di vê testê de nivîs tune: tenê guhdarî bike û bersivê hilbijêre. <span style='opacity:.8'>· Bu testte yazı yok: yalnız dinle ve seç.</span>";
+function ruleFor(t) {
+  if (/^merc1-/.test(t.id)) return RULE_MERC;
+  if (/^(rastkirin|deri14|ders-)/.test(t.id)) return RULE_GUH;
+  if (t.beceri === "guhdari") return RULE_LISTEN;
+  return "";
+}
+function withRule(html, t) {
+  let r = ruleFor(t); if (!r || !html) return html;
+  // the older writing pages still ask for every punctuation mark (04.12); this note replaces that line (12.12)
+  if (r === RULE_GUH && /Xalbendî girîng e/.test(html)) r += "<br><b>Ev not li şûna rêza \"Xalbendî girîng e\" ya li jêr e. · Bu not, aşağıdaki \"Xalbendî girîng e\" satırının yerine geçer.</b>";
+  const box = `<div class="dlx-rule" style="margin:8px 12px 4px;padding:8px 10px;border:1px solid rgba(127,127,127,.4);border-radius:10px;font:14px/1.45 system-ui,-apple-system,sans-serif">${r}</div>`;
+  const b = /<body[^>]*>/i.exec(html);
+  return b ? html.slice(0, b.index + b[0].length) + box + html.slice(b.index + b[0].length) : box + html;
+}
 async function openTask(t) {
-  if (t.old) return; // 05.12: a finished test has no page any more
+  if (t.old) { // 05.12: a finished test has no page any more
+    const nx = OLD_NEXT[t.id] && index.tasks.find((x) => x.id === OLD_NEXT[t.id] && !x.old);
+    if (nx) { if (confirm(`Ev test qediya; ya nû "${nx.ku}" e. Veke?\nBu test bitti; yenisi "${nx.ku}". Açayım mı?`)) openTask(nx); }
+    else toast("Ev test qediya; rûpela wê êdî tune. · Bu test bitti, sayfası artık yok.", 5000);
+    return;
+  }
   const hr = await hold(t, (t._n || 0) > 0);
   if (hr && hr.ok === false) { alert(WHY[hr.why] || WHY.dolu); return; }
   clearInterval(holdTimer); if (t.cap && v2()) holdTimer = setInterval(() => hold(t, true), 10 * 60e3);
@@ -1034,6 +1103,7 @@ async function openTask(t) {
     if (t.team && !teamKey) await askTeamLink(t);
     if (t.team && !teamKey) throw new Error("team");
     html = await openFile(t.file, lk || (t.team ? teamKey : t.nk ? await kvGet("niviskey") : null));
+    html = withRule(html, t);
   }
   catch (e) { html = t.team ? "<p style='font:16px system-ui;padding:16px'>🔒 Ev kar tenê bi girêdana nû ya koma WhatsAppê vedibe: girêdanê ji komê veke. · Bu iş yalnız WhatsApp grubundaki yeni bağlantıyla açılır: bağlantıyı gruptan aç.</p>" : "<p style='font:16px system-ui;padding:16px'>Kar nehat vekirin. Dema înternet hebe dîsa biceribîne. · İş açılamadı; internet varken yeniden dene.</p>"; }
   openId = t.id; closeSubs();
@@ -1070,6 +1140,29 @@ async function copyTeamLink(btn) {
   let ok = false; try { await navigator.clipboard.writeText(link); ok = true; } catch (e) {}
   if (ok) { const t0 = btn.textContent; btn.textContent = "✓ Hat kopîkirin · Kopyalandı"; setTimeout(() => { btn.textContent = t0; }, 2500); }
   else prompt("Girêdanê kopî bike · Bağlantıyı kopyala:", link);
+}
+// 12.12: an iPhone home-screen app keeps its storage apart from Safari and from in-app browsers, so a test link tapped in a
+// chat never reaches it; the same link can be pasted here once. A lock key is kept only if it opens one of its tests.
+async function pasteLink() {
+  const v = prompt("Girêdana ku ji te re hatiye şandin li vir bi cih bike.\nSana gönderilen bağlantıyı buraya yapıştır.");
+  if (!v) return;
+  let h = v.trim(); const i = h.indexOf("#"); if (i >= 0) h = h.slice(i + 1);
+  try { h = decodeURIComponent(h); } catch (e) {}
+  const bang = h.indexOf("!"); let ok = 0, bad = 0;
+  if (bang >= 0) for (const pair of h.slice(bang + 1).split(",")) {
+    const [lid, sec] = pair.split("="); if (!lid || !sec) continue;
+    if (lid === "yonetim") { await kvSet("adminkey", sec); ok++; continue; }
+    try {
+      const k = await derive(sec), t = index.tasks.find((x) => x.lock === lid && x.file && !x.old);
+      if (t && navigator.onLine) await openFile(t.file, k); // a wrong key throws here
+      await kvSet("lock-" + lid, k); ok++;
+    } catch (e) { bad++; }
+  }
+  const head = bang >= 0 ? h.slice(0, bang) : h, dot = head.indexOf(".");
+  if (dot > 0) { try { teamKey = await derive(head.slice(dot + 1)); await kvSet("teamkey", teamKey); ok++; } catch (e) {} }
+  if (!ok) { alert("Ev girêdan nehat naskirin. · Bu bağlantı tanınmadı."); return; }
+  toast((bad ? "⚠ Hin kilît nehatin naskirin. · Bazı anahtarlar tanınmadı. " : "") + "✓ Girêdan hat bicihkirin; testên nû di lîsteyê de ne. · Bağlantı eklendi; yeni testler listede.", 6000);
+  showTasks(); download();
 }
 async function askTeamLink(t) {
   // the owner's device opens group tasks with no link at all
@@ -1381,11 +1474,13 @@ function queueSync() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 300
 const outAll = () => tx("out", "readonly", (s) => req(s.getAll()));
 async function refreshSync(msg) {
   const all = await outAll(); const wait = all.filter((r) => !r.sent).length;
-  $("sync").textContent = msg || (wait
+  // 12.12: the status line lives in the Profile card while Profile is open and is gone after it; never throw for that
+  const txt = msg || (wait
     ? `⏳ ${wait} li benda şandinê · gönderilmeyi bekliyor${navigator.onLine ? "" : " (bê înternet · internet yok)"}`
     : all.length ? "✓ Hemû hatin şandin · Hepsi gönderildi" : "Hîn tiştek tune · Henüz bir şey yok");
-  $("sendNow").disabled = !wait || !navigator.onLine || !(index && index.endpoint);
-  const d = $("syncdot"); if (d) { d.textContent = wait ? "● " + wait : "●"; d.style.color = wait ? "var(--warn)" : "var(--ok)"; d.title = $("sync").textContent; }
+  { const sy = $("sync"); if (sy) sy.textContent = txt; }
+  { const sn = $("sendNow"); if (sn) sn.disabled = !wait || !navigator.onLine || !(index && index.endpoint); }
+  const d = $("syncdot"); if (d) { d.textContent = wait ? "● " + wait : "●"; d.style.color = wait ? "var(--warn)" : "var(--ok)"; d.title = txt; }
 }
 async function sync() {
   if (syncing || !index || !index.endpoint || !navigator.onLine) { refreshSync(); return; }
