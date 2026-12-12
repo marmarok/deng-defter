@@ -228,7 +228,7 @@ async function afterUnlock(fresh) {
     if ((!z || !z.f || !z.y) && name) { const hh = await h16(uid); if ((index.admin || []).includes(hh) || (index.trust || []).includes(hh)) { await saveZiman("E", "E", "E", { v: 1, auto: "trusted" }); } }
     const z2 = await kvGet("ziman"); if (!z2 || !z2.f || !z2.y) { showOnboard(() => afterUnlock(true), z2); return; } }
   if (await pushAskDue()) { showPushAsk(() => afterUnlock(true)); return; }
-  await applyZiman(); askNivisKey(); askAdminKey();
+  await applyZiman(); askNivisKey(); const adm = askAdminKey();
   if (!name) { showWho(); return; }
   sign = (await kvGet("sign")) || "";
   const me = await findMe();
@@ -239,6 +239,8 @@ async function afterUnlock(fresh) {
   seenToday();
   showTasks(); download();
   loadDurum().then((ch) => { if (ch && !openId) showTasks(); });
+  // 12.12 (Resul: "show me every unfinished test, no passwords or links"): an admin device opens the locked tests itself
+  adm.then(adminLocks).then((n) => { if (n) { if (!openId) showTasks(); download(); } }).catch(() => {});
 }
 // one small record a day says the app was opened, so a reminder never goes to someone who was just here
 async function seenToday() {
@@ -252,7 +254,7 @@ async function seenToday() {
 // its key crashed here before anything downloaded); each file gets three tries; what failed is named, with a retry button;
 // old versions are dropped also after a partial failure (else every new version stayed in the cache); it runs again when the
 // phone is back online or the app comes back to the front; at most one short report row in 6 hours says what failed and why.
-let dlBusy = false, dlFailed = 0;
+let dlBusy = false, dlFailed = 0, dlAgain = false;
 async function dlOne(t) {
   let last = "";
   for (let a = 0; a < 3; a++) {
@@ -266,7 +268,8 @@ async function dlOne(t) {
   return last || "error";
 }
 async function download() {
-  if (dlBusy || !index || !index.tasks) return;
+  if (dlBusy) { dlAgain = true; return; } // 12.12: tests unlocked while a download runs get their own pass afterwards
+  if (!index || !index.tasks) return;
   dlBusy = true;
   try {
     const mine = []; for (const t of index.tasks) if (t.file && !t.old && (!t.lock || (await kvGet("lock-" + t.lock)))) mine.push(t); // 29.11: skip others' tests
@@ -301,7 +304,7 @@ async function download() {
       return;
     }
     doneDl(total);
-  } finally { dlBusy = false; }
+  } finally { dlBusy = false; if (dlAgain) { dlAgain = false; setTimeout(download, 0); } }
 }
 async function dlReport(failed) { // which tasks failed and why: no keys, no answers
   try {
@@ -579,7 +582,16 @@ async function applyZiman() {
     return;
   }
   const k = index.nivis ? await kvGet("niviskey") : null;
-  if (k) try { for (const t of JSON.parse(await openFile("data/index-nivis.bin", k)).tasks) if (!index.tasks.some((x) => x.id === t.id)) index.tasks.push({ ...t, nk: 1 }); } catch (e) {}
+  if (k) try {
+    let nv = JSON.parse(await openFile("data/index-nivis.bin", k));
+    // 12.12: the service worker kept the first copy of this list for ever, so a phone asked for deri14-1 under a file name
+    // gone since 09.12 (http 404) and never saw newer writing tasks; a copy from another build is dropped and fetched again
+    if (nv.ver !== index.ver && navigator.onLine) {
+      try { const c = await caches.open("defter-data"); for (const r of await c.keys()) if (new URL(r.url).pathname.endsWith("/data/index-nivis.bin")) await c.delete(r); } catch (e) {}
+      try { nv = JSON.parse(await openFile("data/index-nivis.bin", k)); } catch (e) {}
+    }
+    for (const t of nv.tasks) if (!index.tasks.some((x) => x.id === t.id)) index.tasks.push({ ...t, nk: 1 });
+  } catch (e) {}
 }
 // at most `cap` people at once (c2 ?q=tut); offline or old server: the task opens as before
 async function hold(t, resume) {
@@ -1126,11 +1138,34 @@ function headerOnScroll(task, y) {
   if (y < 80 || y < hdrY - 40) hd.hidden = false; else if (y > hdrY + 40) hd.hidden = true;
   if (Math.abs(y - hdrY) > 40 || y < 80) hdrY = y;
 }
+async function openSealed(b64, k) { // a value build.mjs sealed with the admin secret (base64: iv + AES-GCM of gzip)
+  const buf = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, k, buf.slice(12));
+  return (await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text()).trim();
+}
 async function teamPassword() {
   const ak = await kvGet("adminkey"); if (!ak || !index.teamAdmin) return null;
-  const buf = Uint8Array.from(atob(index.teamAdmin), (c) => c.charCodeAt(0));
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, await derive(ak), buf.slice(12));
-  return (await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text()).trim();
+  return openSealed(index.teamAdmin, await derive(ak));
+}
+// 12.12 (Resul: "every unfinished test should always show on my devices; I don't want passwords or links"): index.lockAdmin
+// holds the lock secrets sealed with the admin secret (build.mjs). An admin device (hash in index.admin and the key from the
+// server) opens them and keeps the lock keys, so locked tests show and open there with no link. A key that no longer matches
+// its secret is replaced. The derived admin key is kept, so the slow derivation runs only when the admin key changes.
+async function adminLocks() {
+  if (!index || !index.lockAdmin || !(await isAdminDev())) return 0;
+  let k, n = 0;
+  try {
+    const ak = await kvGet("adminkey"), h = await h16("ak:" + ak), c = await kvGet("adminck");
+    if (c && c.h === h && c.k) k = c.k; else { k = await derive(ak); await kvSet("adminck", { h, k }); }
+  } catch (e) { return 0; }
+  for (const [lid, b64] of Object.entries(index.lockAdmin)) {
+    try {
+      const sec = await openSealed(b64, k), h = await h16("lock:" + sec);
+      if ((await kvGet("lockh-" + lid)) === h && (await kvGet("lock-" + lid))) continue;
+      await kvSet("lock-" + lid, await derive(sec)); await kvSet("lockh-" + lid, h); n++;
+    } catch (e) {}
+  }
+  return n;
 }
 async function copyTeamLink(btn) {
   let pw = null; try { pw = await teamPassword(); } catch (e) {}

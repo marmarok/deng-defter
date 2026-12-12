@@ -1,5 +1,5 @@
 // Shell: cache per version. Task data: kept until a newer version replaces it. index.bin: network first.
-const V = "460fc94912-66afa6f0";
+const V = "fd4e0f07c8-3550c985";
 const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "salt.json", "icon-180.png", "icon-192.png", "icon-512.png"];
 // 21.11: "reload" skips the browser's HTTP cache (GitHub Pages keeps files 10 minutes), so a new version never stores old files
 self.addEventListener("install", (e) => { e.waitUntil(caches.open("shell-" + V).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
@@ -9,7 +9,8 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return;
-  if (u.pathname.endsWith("/data/index.bin")) {
+  // 12.12: the sealed writing list too; it has a fixed name, and cache-first kept a phone on its first copy for ever
+  if (u.pathname.endsWith("/data/index.bin") || u.pathname.endsWith("/data/index-nivis.bin")) {
     e.respondWith(fetch(e.request, { cache: "no-store" }).then((r) => { if (r.ok) { const c = r.clone(); caches.open("defter-data").then((d) => d.put(e.request, c)); } return r; })
       .catch(() => caches.open("defter-data").then((d) => d.match(e.request)).then((r) => r || Response.error())));
     return;
