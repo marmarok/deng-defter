@@ -409,9 +409,23 @@ async function loadDurum() {
   try {
     const r = await fetch(index.endpoint + "?q=durum", { cache: "no-store" });
     const j = await r.json();
-    if (j && j.t) { const changed = JSON.stringify(j.t) !== JSON.stringify(durum && durum.t); durum = j; await kvSet("durum", j); return changed; }
+    if (j && j.t) { const key = (d) => JSON.stringify(d ? [d.t, d.ctl, d.bitti] : null), changed = key(j) !== key(durum); durum = j; await kvSet("durum", j); return changed; }
   } catch (e) {}
   return false;
+}
+// 13.12 (Resul: "a test I finished on the computer still shows as not done on the phone hours later; update every
+// device at short intervals"). The list asks the server again whenever the app comes to the front and every minute
+// while the list is on screen (the sheet script caches its scan for 60 s), and redraws only when something changed.
+const listShown = () => !openId && !$("tasks").hidden; // never draw the list over the unlock, name or task screens
+async function refreshDurum() { if (document.visibilityState === "visible" && listShown() && (await loadDurum()) && listShown()) showTasks(); }
+document.addEventListener("visibilitychange", () => { refreshDurum(); });
+setInterval(refreshDurum, 60e3);
+// the same person's devices: this one, the ones the history file links to the person, and, on an admin device, all
+// admin devices (Resul's computer and phones); a test any of them finished counts as finished here too
+async function myDevices(me) {
+  const s = new Set([await h16(uid), ...((me && me.dev) || [])]);
+  if ((index.admin || []).includes(await h16(uid))) for (const h of index.admin) s.add(h);
+  return s;
 }
 // ---------- 02.12 (ISTEK-01ARALIK 12–14, 24–27; PLAN c): language answers, places, per-person order ----------
 let ziman = null, nivisOK = false, holdTimer = null;
@@ -934,11 +948,16 @@ async function showTasks(justFinished) {
   const myh = await h16(uid), admin = (index.admin || []).includes(myh) && !!(await kvGet("adminkey"));
   const rows = [], pins = (await kvGet("pin")) || [], snz = (await kvGet("snooze")) || {};
   if (!durum) durum = await kvGet("durum");
+  const mine = await myDevices(me);
   for (const [i, t] of index.tasks.entries()) {
     if (t.old) continue; // 05.12: finished tests live in the old list
     if ((snz[t.id] || 0) > Date.now()) continue; // ISTEK 9: "not now" hides a task for 7 days
     if (t.lock && !(await kvGet("lock-" + t.lock))) continue; // a locked test: only on a device that has its key
-    const { n = 0, tot = 0 } = sc.prog[t.id] || {};
+    let { n = 0, tot = 0 } = sc.prog[t.id] || {};
+    if (!t.guide && durum && durum.t) { // progress made on the person's other devices
+      const all = tot || t.items || 0;
+      for (const x of durum.t[t.id] || []) if (mine.has(x.h) && x.n > n) { n = Math.min(x.n, all || x.n); tot = all; }
+    }
     // 30.11 (Resul): "open the very critical work only to people with a good trust score" (index.trust: hashed
     // device ids that passed the attention checks; ekip/deng-defter/guven.py). The owner's devices always see it.
     if (t.trust && !admin && !(index.trust || []).includes(await h16(uid))) continue;
