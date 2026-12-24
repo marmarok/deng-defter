@@ -1006,6 +1006,21 @@ async function showTasks(justFinished) {
   refreshSync();
 }
 function taskCard(r) { const c = taskCardRaw(r); if (c && c.dataset) c.dataset.tid = r.t.id; return c; }
+// 25.12 (Resul): every waiting test shows the day it was prepared, the target day and the latest day (Türkiye time, last day included)
+const trDate = (s) => s.split("-").reverse().join(".");
+function daysLeft(s) { const today = new Date(Date.now() + 108e5).toISOString().slice(0, 10); return Math.round((Date.parse(s) - Date.parse(today)) / 864e5); }
+function whenBox(t) {
+  if (!t.added && !t.latest) return null;
+  const w = el("div", "when"), line = (cls, s) => w.append(el("span", cls, s));
+  if (t.added) line(null, `📝 Hat amadekirin · Hazırlandı: ${trDate(t.added)}`);
+  if (t.due) line(null, `🎯 Armanc · Hedef: ${trDate(t.due)}`);
+  if (t.latest) {
+    const n = daysLeft(t.latest);
+    line(n < 0 ? "late" : n <= 3 ? "soon" : null, `⏰ Herî dereng · En geç: ${trDate(t.latest)} (${n < 0 ? "dem derbas bû · süresi geçti" : n === 0 ? "îro · bugün" : `${n} roj man · ${n} gün kaldı`})`);
+  }
+  if (t.dueWhy) line("why", t.dueWhy);
+  return w;
+}
 function taskCardRaw({ t, n, tot, done, lv, taken, admin }) {
   if (taken) {
     const c = el("div", "card imp" + lv + " done");
@@ -1030,6 +1045,7 @@ function taskCardRaw({ t, n, tot, done, lv, taken, admin }) {
   if (n) meta.append(el("span", "pill" + (done ? " ok" : ""), `${n}${tot ? " / " + tot : ""}`));
   if (!t.guide && !done && tot) meta.append(el("span", null, `+${(tot - n) * (W[t.id] || 1)} xal`));
   c.append(meta);
+  if (!done && !t.guide) { const w = whenBox(t); if (w) c.append(w); }
   // 03.12 (ISTEK 10): a started task shows how far along it is
   if (n && tot && !done && !t.guide) { const bar = el("div", "prog"), i = el("i"); i.style.width = Math.max(3, Math.min(100, 100 * n / tot)) + "%"; bar.append(i); c.append(bar); }
   const row = el("div", "row");
