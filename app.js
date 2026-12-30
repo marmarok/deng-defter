@@ -800,6 +800,12 @@ function oldCard(me, sc) {
 const TABS = [["mal", "🏠", "Mal"], ["guhdari", "🎧", "Guhdarî"], ["nivis", "✍️", "Nivîs û Ders"], ["peshbirk", "🏆", "Pêşbirk"], ["deng", "🔊", "Deng"]];
 let tab = null, lastY = 0;
 function toast(msg, ms = 5000) { const t = el("div", "toast", msg); t.setAttribute("role", "status"); document.body.append(t); setTimeout(() => t.remove(), ms); }
+// 30.12 (Resul): share the app from inside it; the link carries the open password, so the receiver types nothing
+async function shareApp() {
+  const url = location.origin + location.pathname + "#deng";
+  if (navigator.share) { try { await navigator.share({ title: "Deng Defter", url }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  try { await navigator.clipboard.writeText(url); toast("✓ Girêdan hat kopîkirin · Bağlantı kopyalandı"); } catch (e) { toast(url, 15000); }
+}
 function ensureChrome() {
   if ($("topbar")) return;
   const tb = el("div"); tb.id = "topbar";
@@ -807,7 +813,8 @@ function ensureChrome() {
   const dot = el("span", null, "●"); dot.id = "syncdot"; dot.onclick = () => setTab("profil");
   const sb = el("button", null, "🔍"); sb.type = "button"; sb.id = "searchBtn"; sb.setAttribute("aria-label", "Lê bigere · Ara"); sb.onclick = openSearch;
   const gb = el("button", null, "💬"); gb.type = "button"; gb.id = "gorusBtn"; gb.setAttribute("aria-label", "Nêrîn · Görüş"); gb.onclick = () => openGorus();
-  tb.append(av, el("b", null, "Deng Defter"), sb, gb, dot);
+  const sh = el("button", null, "📤"); sh.type = "button"; sh.id = "shareBtn"; sh.setAttribute("aria-label", "Parve bike · Paylaş"); sh.onclick = shareApp;
+  tb.append(av, el("b", null, "Deng Defter"), sh, sb, gb, dot);
   $("tasks").parentNode.insertBefore(tb, $("tasks").parentNode.firstChild);
   const oldHead = document.querySelector(".wrap > header"); if (oldHead) oldHead.hidden = true;
   const bar = el("nav"); bar.id = "tabbar"; bar.setAttribute("role", "tablist");

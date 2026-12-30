@@ -97,8 +97,9 @@ textarea{width:100%;min-height:90px;border-radius:8px;border:1px solid var(--lin
 .oldbox>button{align-self:flex-start}
 .old{list-style:none;margin:0;padding:0 4px;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
 .old[hidden]{display:none!important}
-#topbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;padding:calc(6px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 6px max(16px,env(safe-area-inset-left,0px));background:var(--bg);border-bottom:1px solid var(--line)}
+#topbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:6px;padding:calc(6px + env(safe-area-inset-top,0px)) max(2px,env(safe-area-inset-right,0px)) 6px max(2px,env(safe-area-inset-left,0px));background:var(--bg);border-bottom:1px solid var(--line)}
 #topbar b{font:600 1.05rem var(--display);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#topbar button:not(#avatar){padding:0;min-width:40px}
 #avatar{width:42px;height:42px;min-width:42px;border-radius:50%;font-size:22px;display:grid;place-items:center;border:3px solid var(--accent);background:var(--card) center/cover;padding:0}
 #syncdot{font-size:.8rem;border:1px solid var(--line);border-radius:999px;padding:3px 9px;background:var(--card)}
 #tabbar{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);z-index:5;transition:transform .2s}
