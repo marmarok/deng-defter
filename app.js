@@ -940,16 +940,13 @@ async function showTasks(justFinished) {
   if (tab === "profil") { await profileView(box, me, sc); refreshSync(); return; }
   if (tab === "peshbirk") { box.append(boardCard(me, sc)); refreshSync(); return; }
   if (tab === "mal") { const cheer = await celebrateCard(sc); if (cheer) box.append(cheer); }
-  if (tab === "mal") { const b = await bilgiCard(); if (b) box.append(b); }
+  // 01.01.2027 (Resul: "show confused volunteers a simple message, make their work easy"): three people passed the opening
+  // questions and answered nothing; the first card was a 134-minute task under four blocks of text. Now one card with one
+  // button comes first (startCard); for a newcomer (under 60 points) everything else waits behind "other work".
+  const helper = !(index.admin || []).includes(await h16(uid)), plain = helper && sc.pts < 60;
+  $("install").style.display = plain && !sc.pts ? "none" : "";
+  if (tab === "mal" && !plain) { const b = await bilgiCard(); if (b) box.append(b); }
   if (tab === "deng") { const a = await bilgiArchive(); if (a) box.append(a); }
-  // 21.11: a volunteer wrote "I understood nothing in this app": three steps for whoever has no point yet
-  if (!sc.pts && tab === "mal") {
-    const c = el("div", "card hint");
-    c.append(el("b", null, "Ev sepan çawa dixebite? · Bu uygulama nasıl çalışır?"),
-      el("p", null, "1. Karekî hilbijêre: yên sor herî girîng in. 2. Guhdarî bike û bersiv bide; rast an çewt tune ye. 3. Bersivên te xwe bi xwe diçin, bê înternet jî tên tomarkirin. Her bersiv 1 xal e."),
-      el("p", "tr", "1. Bir iş seç: kırmızılar en önemlisi. 2. Dinle ve cevap ver; doğru ya da yanlış yok. 3. Cevapların kendiliğinden gider, internetsiz de kaydedilir. Her cevap 1 puan. Cevapların Kürtçe konuşan ve anlayan bir yapay zekâyı eğitiyor."));
-    box.append(c);
-  }
   // 20.11 (Resul): most important first; 21.11: finished tests sink to the bottom, faded, old tests under one button
   // 02.12 (c5): admin = this device's hash in index.admin AND the admin key from Resul's own link; the name decides nothing
   const myh = await h16(uid), admin = (index.admin || []).includes(myh) && !!(await kvGet("adminkey"));
@@ -992,6 +989,16 @@ async function showTasks(justFinished) {
   const fresh = rows.filter((r) => !seen.includes(r.t.id) && !r.done && !r.taken);
   const inTab = (r) => tab === "mal" || (r.t.beceri || "guhdari") === (tab === "deng" ? "genel" : tab);
   if (tab === "mal") {
+    if (helper) box.append(await startCard(open, justFinished, sc));
+    if (plain) {
+      const rest = open.filter((r) => !r.t.team || teamKey);
+      if (rest.length) {
+        const more = el("button", null, (rest.every((r) => r.t.guide || !r.t.items) ? "Ji bo xwendin û guhdarîkirinê · Okumak ve dinlemek için" : "Karên din · Diğer işler") + ` (${rest.length})`); more.type = "button";
+        more.onclick = () => { more.remove(); for (const r of rest) box.append(taskCard(r)); };
+        box.append(more);
+      }
+      refreshSync(); return;
+    }
     if (finished) box.append(feedbackCard(finished)); // ISTEK 11: the random 35% card is gone
     // ISTEK 7: unsent answers older than a day and no network -> one line
     const outs = await outAll(), old = outs.filter((r) => !r.sent && Date.now() - Date.parse(r.at) > 864e5);
@@ -1011,6 +1018,35 @@ async function showTasks(justFinished) {
     if (tab === "guhdari") { const oc = oldCard(me, sc); if (oc) box.append(oc); }
   }
   refreshSync();
+}
+// the one thing to do now: a half-done task, else for a newcomer the easiest one ("start" in tasks.json, then the shortest),
+// else the first of the list. A task that was opened and left without an answer is not offered again while there is another.
+async function startCard(open, justLeft, sc) {
+  const left = (await kvGet("left")) || {}, can = open.filter((r) => !r.t.guide && (r.tot || r.t.items) && !r.full && (!r.t.team || teamKey));
+  const back = justLeft && can.find((r) => r.t.id === justLeft && !r.n);
+  if (back) { left[justLeft] = Date.now(); await kvSet("left", left); }
+  const easy = can.slice().sort((a, b) => (!!b.t.start - !!a.t.start) || ((a.t.min || 999) - (b.t.min || 999)));
+  const fresh = (l) => l.find((r) => !left[r.t.id]);
+  const r = can.find((x) => x.n > 0) || (back || sc.pts < 60 ? fresh(easy) || easy[0] : fresh(can) || can[0]);
+  const c = el("div", "card cheer"); c.id = "startcard";
+  const say = (ku, tr) => c.append(el("p", "obku", ku), el("p", "tr", tr));
+  if (!r) {
+    say("Spas! Niha ji bo te karekî nû tune.", "Teşekkürler! Şu an sana uygun yeni bir iş yok.");
+    say("Dema karek hebe, li vir xuya dibe.", "Yeni iş gelince burada görünür.");
+    return c;
+  }
+  const { t, n, tot } = r, writes = t.beceri === "nivis";
+  if (n) say(`Destê te sax be! Te ${n} ji ${tot} qedandin.`, `Eline sağlık! ${tot} parçadan ${n} tanesini bitirdin.`);
+  else if (back) say("Zor bû? Ne xem e. Vê biceribîne.", "Zor mu geldi? Dert değil. Bunu dene.");
+  else say("Bi xêr hatî! Tenê li bişkoka jêr bixe.", "Hoş geldin! Yalnız aşağıdaki düğmeye bas.");
+  if (!n) writes ? say("Guhdarî bike. Heke peyvek şaş be, rast bike.", "Dinle. Yanlış sözcük varsa düzelt.")
+    : say("Guhdarî bike û bersivê hilbijêre.", "Dinle ve cevabı seç.");
+  const go = el("button", "primary big", n ? "▶ Bidomîne · Devam et" : "▶ Dest pê bike · Başla"); go.type = "button"; go.onclick = () => openTask(t);
+  c.append(go);
+  const long = (t.min || 0) > 30;
+  c.append(el("p", "tr", n || long ? "10 perçe bes in. Kengî bixwazî raweste. · 10 parça yeter. İstediğin an bırak, hepsi kaydolur."
+    : `Nêzî ${t.min || 10} deqe. Kengî bixwazî raweste. · Yaklaşık ${t.min || 10} dk. İstediğin an bırak, hepsi kaydolur.`));
+  return c;
 }
 function taskCard(r) { const c = taskCardRaw(r); if (c && c.dataset) c.dataset.tid = r.t.id; return c; }
 // 25.12 (Resul): every waiting test shows the day it was prepared, the target day and the latest day (Türkiye time, last day included)
@@ -1132,6 +1168,15 @@ function withRule(html, t) {
   let r = ruleFor(t); if (!r || !html) return html;
   // the older writing pages still ask for every punctuation mark (04.12); this note replaces that line (12.12)
   if (r === RULE_GUH && /Xalbendî girîng e/.test(html)) r += "<br><b>Ev not li şûna rêza \"Xalbendî girîng e\" ya li jêr e. · Bu not, aşağıdaki \"Xalbendî girîng e\" satırının yerine geçer.</b>";
+  // 01.01.2027: on the writing pages the first sound was five screens down. The three steps stay in sight; the rules and the
+  // page's own guide are folded, one tap away
+  if (/^(deri14|ders-)/.test(t.id)) {
+    const fix = t.id.startsWith("deri14") ? ["Peyva şaş du caran bitikîne û rast bike.", "Yanlış sözcüğe iki kez dokun, düzelt."] : ["Peyva şaş rast bike.", "Yanlış sözcüğü düzelt."];
+    r = `<b>1.</b> Guhdarî bike. <b>2.</b> ${fix[0]} <b>3.</b> Li <b>Tomar bike</b> bixe.<br><span style="opacity:.8"><b>1.</b> Dinle. <b>2.</b> ${fix[1]} <b>3.</b> <b>Tomar bike</b> düğmesine bas.</span>`
+      + `<br>Tîpên ê, î, û, ç, ş girîng in. Peyva ku tu fêm nakî: [?] <span style="opacity:.8">· Bu harfler önemli. Anlamadığın sözcüğün yerine [?] yaz.</span>`
+      + `<details style="margin-top:6px"><summary style="cursor:pointer;min-height:32px">Hemû rêzik · Bütün kurallar</summary>${r}</details>`;
+    html = html.replace('<details class="guide" id="guide" open>', '<details class="guide" id="guide">');
+  }
   const box = `<div class="dlx-rule" style="margin:8px 12px 4px;padding:8px 10px;border:1px solid rgba(127,127,127,.4);border-radius:10px;font:14px/1.45 system-ui,-apple-system,sans-serif">${r}</div>`;
   const b = /<body[^>]*>/i.exec(html);
   return b ? html.slice(0, b.index + b[0].length) + box + html.slice(b.index + b[0].length) : box + html;
@@ -1162,6 +1207,8 @@ async function openTask(t) {
   catch (e) { html = t.team ? "<p style='font:16px system-ui;padding:16px'>🔒 Ev kar tenê bi girêdana nû ya koma WhatsAppê vedibe: girêdanê ji komê veke. · Bu iş yalnız WhatsApp grubundaki yeni bağlantıyla açılır: bağlantıyı gruptan aç.</p>" : "<p style='font:16px system-ui;padding:16px'>Kar nehat vekirin. Dema înternet hebe dîsa biceribîne. · İş açılamadı; internet varken yeniden dene.</p>"; }
   openId = t.id; closeSubs();
   const pos = (await kvGet("pos-" + t.id)) || {};
+  // 01.01.2027: places saved while the long guide was open point thousands of pixels too far down now: start at the top once
+  if (/^(deri14|ders-)/.test(t.id) && !(await kvGet("fold-" + t.id))) { pos.y = 0; await kvSet("fold-" + t.id, 1); }
   const boot = `<script>window.DLX_TASK=${JSON.stringify(t.id)};window.DLX_POS=${Number(pos.y) || 0};${SHIM}<\/script><script>${LISTEN}<\/script><script>${POS}<\/script>`;
   const m = /^\s*<!doctype[^>]*>/i.exec(html);
   $("ifr").srcdoc = m ? m[0] + boot + html.slice(m[0].length) : boot + html;
