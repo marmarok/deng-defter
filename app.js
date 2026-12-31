@@ -181,8 +181,18 @@ async function finishWho(v, person) {
   await saveKimlik();
   await showTasks(); download(); window.scrollTo(0, 0);
 }
+// 01.01.2027 (Resul: "know the volunteer from several sides: phone, name, picture"): a coarse description of the phone goes with
+// the name and picture, so kimlik.py can say "same person, new installation?" to a human. No IP address, no fingerprint of
+// fonts or canvas: phones on mobile networks share and change addresses, and it is not needed.
+async function phoneInfo() {
+  let os = "", model = "";
+  try { const h = await navigator.userAgentData.getHighEntropyValues(["model", "platformVersion"]); os = `${navigator.userAgentData.platform} ${(h.platformVersion || "").split(".")[0]}`; model = h.model || ""; } catch (e) {}
+  if (!os) { const u = navigator.userAgent; os = IOS() ? "iOS" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "?"; }
+  return { os: os.trim(), model, ekran: [screen.width, screen.height].sort((a, b) => a - b).join("x"), ziman: navigator.language || "", app: STANDALONE() };
+}
 async function saveKimlik() {
-  await write("kimlik", `kimlik/${uid}`, "set", { name, code: myCode(), sign, link: (await kvGet("pid")) || "", hide: !!(await kvGet("hide")), at: new Date().toISOString() });
+  const tel = await phoneInfo(); await kvSet("telSent", 1);
+  await write("kimlik", `kimlik/${uid}`, "set", { name, tel, code: myCode(), sign, link: (await kvGet("pid")) || "", hide: !!(await kvGet("hide")), at: new Date().toISOString() });
 }
 // the person this device belongs to: claimed by name, or linked by Claude from an earlier record
 async function findMe() {
@@ -235,7 +245,7 @@ async function afterUnlock(fresh) {
   if (me) { imported = await importHistory(me); if (!sign && me.s) { sign = me.s; await kvSet("sign", sign); } }
   // a volunteer from before 21.11 has no picture yet: give one (shown on top, can be changed) and tell Claude
   if (!sign) { sign = SIGNS[Math.floor(Math.random() * SIGNS.length)][0]; await kvSet("sign", sign); await saveKimlik(); }
-  else if (imported) await saveKimlik();
+  else if (imported || !(await kvGet("telSent"))) await saveKimlik();
   seenToday();
   showTasks(); download();
   loadDurum().then((ch) => { if (ch && !openId) showTasks(); });
@@ -899,7 +909,7 @@ async function profileView(box, me, sc) {
   const rm = el("button", null, "Wêneyê rake · Fotoğrafı kaldır"); rm.type = "button"; rm.onclick = async () => { await kvSet("photo", null); showTasks(); };
   pc.append(el("b", null, "Wêne · Fotoğraf"), el("p", "tr", "Tenê li ser vê cîhazê dimîne. · Yalnız bu cihazda kalır, kimseye gitmez."), inp, rm); box.append(pc);
   const dc = el("div", "card"), mb = (await kvGet("dlMB")) || 0;
-  dc.append(el("b", null, "Cîhaz û dane · Cihaz ve veri"), el("p", "tr", `✓ ${mb.toFixed(1)} MB li ser vê cîhazê ye. · Bu cihazda; internetsiz de açılır.`));
+  dc.append(el("b", null, "Cîhaz û dane · Cihaz ve veri"), el("p", "tr", `✓ ${mb.toFixed(1)} MB li ser vê cîhazê ye. · Bu cihazda; internetsiz de açılır.`), el("p", "tr", "Ji bo naskirina te nav, nîşan û cureyê telefonê tên tomarkirin. · Seni tanımak için adın, resmin ve telefonunun türü kaydedilir."));
   const inner = $("bar").querySelector(".in"); if (inner) dc.append(inner); // send now + WhatsApp, with their handlers
   box.append(dc);
 }
@@ -944,6 +954,7 @@ async function showTasks(justFinished) {
   // questions and answered nothing; the first card was a 134-minute task under four blocks of text. Now one card with one
   // button comes first (startCard); for a newcomer (under 60 points) everything else waits behind "other work".
   const helper = !(index.admin || []).includes(await h16(uid)), plain = helper && sc.pts < 60;
+  if ($("tasks").nextElementSibling !== $("install")) $("tasks").after($("install"));
   $("install").style.display = plain && !sc.pts ? "none" : "";
   if (tab === "mal" && !plain) { const b = await bilgiCard(); if (b) box.append(b); }
   if (tab === "deng") { const a = await bilgiArchive(); if (a) box.append(a); }
@@ -990,6 +1001,7 @@ async function showTasks(justFinished) {
   const inTab = (r) => tab === "mal" || (r.t.beceri || "guhdari") === (tab === "deng" ? "genel" : tab);
   if (tab === "mal") {
     if (helper) box.append(await startCard(open, justFinished, sc));
+    if (helper) { const w = await wishCard(sc, open); if (w) box.append(w); }
     if (plain) {
       const rest = open.filter((r) => !r.t.team || teamKey);
       if (rest.length) {
@@ -1019,6 +1031,35 @@ async function showTasks(justFinished) {
   }
   refreshSync();
 }
+// 01.01.2027 (Resul: "ask the volunteers what kind of tests they want; we will prepare everyone's favourites"). Asked once,
+// by tapping: after the first answers, or right away when there is no work for this person. Kept in gorus/<uid> as kind "daxwaz".
+const WISHES = [["guhdari", "🎧 Guhdarî bikim û hilbijêrim", "Dinleyip seçmek"], ["nishan", "✗ Peyvên şaş nîşan bikim", "Yanlış sözcükleri işaretlemek"],
+  ["rastkirin", "✎ Nivîsê rast bikim", "Yazıyı düzeltmek"], ["xwendin", "🎙 Bixwînim an biaxivim", "Okumak ya da konuşmak"],
+  ["cirok", "📖 Çîrok û stran", "Masal ve şarkı"], ["kurt", "⏱ Karên pir kurt", "Çok kısa işler"]];
+async function wishCard(sc, open) {
+  if (await kvGet("wish")) return null;
+  if (sc.pts < 5 && open.some((r) => !r.t.guide && (r.tot || r.t.items) && !r.t.team)) return null;
+  const c = el("div", "card"), picked = new Set(); c.id = "wishcard";
+  c.append(el("b", null, "Tu karên çawa dixwazî?"), el("p", "tr", "Nasıl testler istersin? Birden çok seçebilirsin."));
+  const send = el("button", "primary", "Bişîne · Gönder"); send.type = "button"; send.disabled = true;
+  for (const [k, ku, tr] of WISHES) {
+    const b = el("button", null); b.type = "button"; b.append(document.createTextNode(ku + " · " + tr)); b.setAttribute("aria-pressed", "false");
+    b.onclick = () => { picked.has(k) ? picked.delete(k) : picked.add(k); const on = picked.has(k); b.classList.toggle("primary", on); b.setAttribute("aria-pressed", String(on)); send.disabled = !picked.size && !ta.value.trim(); };
+    c.append(b);
+  }
+  const ta = el("input"); ta.type = "text"; ta.maxLength = 300; ta.placeholder = "Fikra te (ne mecbûrî) · Kendi fikrin"; ta.setAttribute("aria-label", ta.placeholder);
+  ta.oninput = () => { send.disabled = !picked.size && !ta.value.trim(); };
+  send.onclick = async () => {
+    send.disabled = true;
+    const old = (await docGet("gorus", `gorus/${uid}`)) || {}, wish = [...picked];
+    const items = (old.items || []).concat([{ at: new Date().toISOString(), task: "defter", kind: "daxwaz", wish, text: ta.value.trim() }]);
+    await write("gorus", `gorus/${uid}`, "set", { nav: name, items }); await kvSet("wish", wish.length ? wish : ["fikir"]);
+    c.remove(); toast("Spas! Em ê karên wisa amade bikin. · Teşekkürler! Böyle testler hazırlayacağız.", 5000);
+  };
+  const no = el("button", "obsmall", "Ne niha · Şimdi değil"); no.type = "button"; no.onclick = async () => { await kvSet("wish", "na"); c.remove(); };
+  const row = el("div", "row"); row.append(send, no); c.append(ta, row);
+  return c;
+}
 // the one thing to do now: a half-done task, else for a newcomer the easiest one ("start" in tasks.json, then the shortest),
 // else the first of the list. A task that was opened and left without an answer is not offered again while there is another.
 async function startCard(open, justLeft, sc) {
@@ -1039,12 +1080,12 @@ async function startCard(open, justLeft, sc) {
   if (n) say(`Destê te sax be! Te ${n} ji ${tot} qedandin.`, `Eline sağlık! ${tot} parçadan ${n} tanesini bitirdin.`);
   else if (back) say("Zor bû? Ne xem e. Vê biceribîne.", "Zor mu geldi? Dert değil. Bunu dene.");
   else say("Bi xêr hatî! Tenê li bişkoka jêr bixe.", "Hoş geldin! Yalnız aşağıdaki düğmeye bas.");
-  if (!n) writes ? say("Guhdarî bike. Heke peyvek şaş be, rast bike.", "Dinle. Yanlış sözcük varsa düzelt.")
+  if (!n) writes ? say("Guhdarî bike. Li peyva şaş bitikîne.", "Dinle. Yanlış sözcüğe dokun.")
     : say("Guhdarî bike û bersivê hilbijêre.", "Dinle ve cevabı seç.");
   const go = el("button", "primary big", n ? "▶ Bidomîne · Devam et" : "▶ Dest pê bike · Başla"); go.type = "button"; go.onclick = () => openTask(t);
   c.append(go);
   const long = (t.min || 0) > 30;
-  c.append(el("p", "tr", n || long ? "10 perçe bes in. Kengî bixwazî raweste. · 10 parça yeter. İstediğin an bırak, hepsi kaydolur."
+  c.append(el("p", "tr", n && tot - n <= 10 ? "Hindik ma! Kengî bixwazî raweste. · Az kaldı! İstediğin an bırak, hepsi kaydolur." : n || long ? "10 perçe bes in. Kengî bixwazî raweste. · 10 parça yeter. İstediğin an bırak, hepsi kaydolur."
     : `Nêzî ${t.min || 10} deqe. Kengî bixwazî raweste. · Yaklaşık ${t.min || 10} dk. İstediğin an bırak, hepsi kaydolur.`));
   return c;
 }
@@ -1171,9 +1212,9 @@ function withRule(html, t) {
   // 01.01.2027: on the writing pages the first sound was five screens down. The three steps stay in sight; the rules and the
   // page's own guide are folded, one tap away
   if (/^(deri14|ders-)/.test(t.id)) {
-    const fix = t.id.startsWith("deri14") ? ["Peyva şaş du caran bitikîne û rast bike.", "Yanlış sözcüğe iki kez dokun, düzelt."] : ["Peyva şaş rast bike.", "Yanlış sözcüğü düzelt."];
+    const fix = t.id.startsWith("deri14") ? ["Li peyva şaş bitikîne.", "Yanlış sözcüğe dokun."] : ["Li peyva şaş bitikîne.", "Yanlış sözcüğe dokun."];
     r = `<b>1.</b> Guhdarî bike. <b>2.</b> ${fix[0]} <b>3.</b> Li <b>Tomar bike</b> bixe.<br><span style="opacity:.8"><b>1.</b> Dinle. <b>2.</b> ${fix[1]} <b>3.</b> <b>Tomar bike</b> düğmesine bas.</span>`
-      + `<br>Tîpên ê, î, û, ç, ş girîng in. Peyva ku tu fêm nakî: [?] <span style="opacity:.8">· Bu harfler önemli. Anlamadığın sözcüğün yerine [?] yaz.</span>`
+      + `<br>Tîpên ê, î, û, ç, ş girîng in. <span style="opacity:.8">· Bu harfler önemli.</span><br>Rastkirin zor e? <b>✗ Tenê nîşan bike</b> hilbijêre. <span style="opacity:.8">· Düzeltmek zor mu? <b>Yalnız işaretle</b>'yi seç.</span>`
       + `<details style="margin-top:6px"><summary style="cursor:pointer;min-height:32px">Hemû rêzik · Bütün kurallar</summary>${r}</details>`;
     html = html.replace('<details class="guide" id="guide" open>', '<details class="guide" id="guide">');
   }
