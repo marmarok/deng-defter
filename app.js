@@ -878,6 +878,7 @@ async function openGorus(task) {
   for (const [k, l] of kinds) { const b = el("button", k === kind ? "primary" : null, l); b.type = "button"; b.onclick = () => { kind = k; for (const c of row.children) c.classList.toggle("primary", c === b); }; row.append(b); }
   ov.append(el("h2", null, "Nêrîn · Görüş"), row, ta, el("div", "row"), x);
   ov.lastChild.previousSibling.append(send, x);
+  { const a = whatsappLink(); if (a) ov.append(a); }
   send.onclick = async () => {
     const text = ta.value.trim(); if (!text) return; send.disabled = true;
     const old = (await docGet("gorus", `gorus/${uid}`)) || {};
@@ -898,6 +899,7 @@ async function paintChrome(sc) {
 async function profileView(box, me, sc) {
   box.append(el("h2", null, "Profîl · Profil"));
   box.append(await meCard(me, sc));
+  { const a = whatsappLink(); if (a) box.append(a); }
   { const sz = await snoozedCard(); if (sz) box.append(sz); }
   { const rt = el("button", null, "🔁 Ceribandina xwendin û nivîsînê dîsa · Okuma-yazma denemesini yeniden yap"); rt.type = "button";
     rt.onclick = async () => { const z = (await kvGet("ziman")) || {}; await kvSet("ziman", { ...z, y: null }); location.reload(); }; box.append(rt); }
@@ -1001,7 +1003,7 @@ async function showTasks(justFinished) {
   const inTab = (r) => tab === "mal" || (r.t.beceri || "guhdari") === (tab === "deng" ? "genel" : tab);
   if (tab === "mal") {
     if (helper) box.append(await startCard(open, justFinished, sc));
-    if (helper) { const w = await wishCard(sc, open); if (w) box.append(w); }
+    if (helper) { const w = await wishCard(sc, open); if (w) box.append(w); const a = whatsappLink(); if (a) box.append(a); }
     if (plain) {
       const rest = open.filter((r) => !r.t.team || teamKey);
       if (rest.length) {
@@ -1062,6 +1064,11 @@ async function wishCard(sc, open) {
 }
 // the one thing to do now: a half-done task, else for a newcomer the easiest one ("start" in tasks.json, then the shortest),
 // else the first of the list. A task that was opened and left without an answer is not offered again while there is another.
+function whatsappLink() { // 01.01.2027 (Resul): "people who want to reach me can do it on WhatsApp"
+  const u = index && index.iletisim && index.iletisim.whatsapp; if (!u || !/^https:\/\/chat\.whatsapp\.com\//.test(u)) return null;
+  const a = el("a", "wa", "💬 Pirsek heye? Di koma WhatsAppê de ji Resul re binivîse · Sorun mu var? WhatsApp grubunda Resul'e yaz"); a.href = u; a.target = "_blank"; a.rel = "noopener";
+  return a;
+}
 async function startCard(open, justLeft, sc) {
   const left = (await kvGet("left")) || {}, can = open.filter((r) => !r.t.guide && (r.tot || r.t.items) && !r.full && (!r.t.team || teamKey));
   const back = justLeft && can.find((r) => r.t.id === justLeft && !r.n);
